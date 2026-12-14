@@ -380,10 +380,24 @@ export function rebuildNotificationBasis(definitions,definition,data,previous,ba
   const signal=runtime.step(last.date,last.market,valuationWeightPortfolio(portfolio,last.valuationMarket));
   const context=signal.notificationContext;
   if(!context)throw new Error('basis recovery has no notification context');
+  // Keep previously announced watches that still exist after a history correction.
+  const prior=selectNotificationAlerts([],previous.notification||{}).state;
+  const continuing=prior.confirmation_watches.filter(watch=>context.confirmations?.some(
+    item=>item.name===watch.name && item.desired===watch.desired));
+  const states=Object.fromEntries(Object.entries(prior.warned_states).filter(
+    ([name,value])=>context.state_values?.[name]===value));
+  const rules=Object.fromEntries(Object.entries(prior.warned_rules).filter(
+    ([id])=>context.prealerts?.some(rule=>rule.id===id&&!rule.reset)));
+  const notification=selectNotificationAlerts([],{
+    latest_context:context,deviation_armed:Number(context.target_deviation||0)>=.05,
+    confirmation_watches:continuing,warned_states:states,warned_rules:rules,
+    armed_rules:Object.fromEntries(Object.keys(rules).map(id=>[id,true])),
+    warning_pending:Boolean(continuing.length||Object.keys(states).length||Object.keys(rules).length),
+  }).state;
   // A pending virtual order may have been created from the old, invalid basis.
   // Retain its evidence in the backup, but never execute it after correction.
   return {...previous,runtime:runtime.snapshot(),portfolio:{...previous.portfolio,pending:null,remaining:0,active:null},
-    notification_context:context,notification:selectNotificationAlerts([],{latest_context:context,deviation_armed:Number(context.target_deviation||0)>=.05}).state,
+    notification_context:context,notification,
     calculation_basis:basis,notification_outbox:[],
     notification_quarantined_outbox:[...(previous.notification_quarantined_outbox||[]),...(previous.notification_outbox||[])],
     basis_recovery:{from:previous.calculation_basis?.version||'legacy',revision:basis.history_revision,at_session:previous.date,previous_state:previous.runtime.state,corrected_state:runtime.snapshot().state}};
@@ -425,28 +439,95 @@ function confirmationExplanation(item,policy){
 
 export function selectNotificationAlerts(history,notificationState={}){
   let deviationArmed=Boolean(notificationState.deviation_armed),armedRules={...(notificationState.armed_rules||{})},latestContext=refreshNotificationDisplay(notificationState.latest_context||null),warningPending=Boolean(notificationState.warning_pending);
+  // Older snapshots only recorded the latest candidates and a pending flag.
+  let watches=notificationState.confirmation_watches ?? (warningPending
+    ? (latestContext?.confirmations||[]).filter(item=>criticalConfirmation(item,latestContext?.notification_policy))
+    : []);
+  const warnedStates={...(notificationState.warned_states||{})};
+  const warnedRules={...(notificationState.warned_rules||{})};
+  if(warningPending && !notificationState.warned_states){
+    const policy=latestContext?.notification_policy;
+    for(const change of latestContext?.state_changes||[]){
+      if(allocationRelevantStateChange(change,policy) && !transitionAlertRule(change,policy)?.kind)
+        warnedStates[change.name]=change.current;
+    }
+    for(const rule of latestContext?.prealerts||[]){
+      if(armedRules[rule.id])warnedRules[rule.id]=rule.message;
+    }
+  }
+  const hasWarnings=()=>Boolean(watches.length||Object.keys(warnedStates).length||Object.keys(warnedRules).length);
   const alerts=[];
   for(const row of history){
     const context=row.notificationContext||{},deviation=Number(context.target_deviation||0),policy=context.notification_policy;
     const ruleDetails=[],resolvedDetails=[];
-    if(context.prealerts){for(const rule of context.prealerts){if(rule.reset){if(armedRules[rule.id]&&rule.reset_message)resolvedDetails.push(rule.reset_message);armedRules[rule.id]=false;}if(rule.matched&&!armedRules[rule.id]){ruleDetails.push(rule.message);armedRules[rule.id]=true;}}}
+    if(context.prealerts){for(const rule of context.prealerts){
+      if(rule.reset){
+        if(armedRules[rule.id] && (rule.reset_message || warnedRules[rule.id]))
+          resolvedDetails.push(rule.reset_message || '사전주의 조건 해제 · '+warnedRules[rule.id]);
+        armedRules[rule.id]=false;
+        delete warnedRules[rule.id];
+      }
+      if(rule.matched&&!armedRules[rule.id]){
+        ruleDetails.push(rule.message);
+        armedRules[rule.id]=true;
+      }
+    }}
     else if(notificationState.deviation_armed!==undefined){deviationArmed=Boolean(notificationState.deviation_armed);}
     const relevantChanges=(context.state_changes||[]).filter(change=>allocationRelevantStateChange(change,policy));
     const confirmationStarts=(context.confirmation_started||[]).filter(item=>criticalConfirmation(item,policy));
+    const followups=[],completed=new Set();
+    if(Array.isArray(context.confirmations)){
+      const active=[];
+      for(const watch of watches){
+        const candidate=context.confirmations.find(item=>item.name===watch.name && item.desired===watch.desired);
+        if(candidate){
+          active.push({...candidate,since:watch.since});
+          continue;
+        }
+        const change=(context.state_changes||[]).find(item=>item.name===watch.name);
+        const current=context.state_values?.[watch.name] ?? change?.current;
+        if(current===undefined){active.push(watch);continue;}
+        const config=policy?.states?.[watch.name];
+        const label=config?.label||watch.name;
+        const desired=notificationStateValue(config,watch.desired);
+        const start=watch.since ? watch.since+' 시작 · ' : '';
+        if(current===watch.desired)completed.add(watch.name);
+        followups.push(current===watch.desired
+          ? label+': '+desired+' 확인 완료 ('+start+watch.required_days+'일 충족)'
+          : label+': '+desired+' 확인 중단 ('+start+watch.days+'/'+watch.required_days+'일) · 현재 '+notificationStateValue(config,current));
+      }
+      watches=active;
+    }
+    for(const change of context.state_changes||[]){
+      if(!Object.hasOwn(warnedStates,change.name))continue;
+      if(!relevantChanges.includes(change))followups.push(transitionExplanation(change,policy));
+      delete warnedStates[change.name];
+    }
     const details=[];
     for(const change of relevantChanges)details.push(transitionExplanation(change,policy));
     for(const item of confirmationStarts)details.push(confirmationExplanation(item,policy));
-    details.push(...ruleDetails,...resolvedDetails);
+    details.push(...ruleDetails,...resolvedDetails,...followups);
     // A rule can fire on a state transition even when the desired allocation is
     // already held.  It is still an event, but not a trade instruction.
     const actionable=Boolean(row.target)&&deviation>1e-8;
     if(actionable||details.length){
       const reasonDetails=[...(context.reason_details||[]),...details].filter((value,index,items)=>value&&items.indexOf(value)===index);
       if(actionable&&!warningPending)reasonDetails.push(relevantChanges.length?'상태 변경으로 사전주의 없이 즉시 실행 조건 충족':'비중 괴리가 사전주의 구간을 거치지 않고 실행 조건에 도달');
-      const stateKinds=relevantChanges.map(change=>transitionAlertRule(change,policy)?.kind||'warning');
+      const stateKinds=relevantChanges.map(change=>transitionAlertRule(change,policy)?.kind||(completed.has(change.name)?'update':'warning'));
       const informational=!ruleDetails.length&&!confirmationStarts.length&&stateKinds.every(kind=>kind==='resolved'||kind==='update');
-      const onlyResolved=informational&&stateKinds.every(kind=>kind==='resolved')&&(resolvedDetails.length>0||stateKinds.length>0);
+      const onlyResolved=informational&&stateKinds.every(kind=>kind==='resolved')&&(resolvedDetails.length>0||stateKinds.length>0)&&!hasWarnings();
       const type=actionable?'REBALANCE':onlyResolved?'RESOLVED':informational?'UPDATE':'PREALERT';
+      if(type==='PREALERT'){
+        for(const item of confirmationStarts){
+          if(!watches.some(w=>w.name===item.name && w.desired===item.desired))watches.push({...item,since:row.date});
+        }
+        for(const [i,change] of relevantChanges.entries()){
+          if(stateKinds[i]==='warning')warnedStates[change.name]=change.current;
+        }
+        for(const rule of context.prealerts||[]){
+          if(rule.matched && ruleDetails.includes(rule.message))warnedRules[rule.id]=rule.message;
+        }
+      }
       alerts.push({
         type,
         market_data_at:row.date,
@@ -470,10 +551,11 @@ export function selectNotificationAlerts(history,notificationState={}){
         source_current_weights:context.source_current_weights||null,
         source_target_weights:context.source_target_weights||null,
       });
-      warningPending=type==='PREALERT';
+      warningPending=type==='PREALERT'||(!actionable && hasWarnings());
     }
     latestContext=refreshNotificationDisplay(context);
   }
-  return{alerts,state:{deviation_armed:deviationArmed,armed_rules:armedRules,latest_context:latestContext,warning_pending:warningPending}};
+  return{alerts,state:{deviation_armed:deviationArmed,armed_rules:armedRules,latest_context:latestContext,warning_pending:warningPending,
+    confirmation_watches:watches,warned_states:warnedStates,warned_rules:warnedRules}};
 }
 export function buildTdf2050Proxy(components){const tickers=Object.keys(TDF2050_PROXY_COMPONENT_WEIGHTS),maps=Object.fromEntries(tickers.map(t=>[t,new Map(components[t].map(row=>[row.Date,row]))])),dates=[...maps[tickers[0]].keys()].filter(date=>tickers.every(t=>maps[t].has(date))).sort(),weights={...TDF2050_PROXY_COMPONENT_WEIGHTS},target={...weights},out=[];let previous=null,value=100,month='';for(let i=1;i<dates.length;i++){const date=dates[i],market=Object.fromEntries(tickers.map(t=>[t,maps[t].get(dates[i-1])])),nextMonth=date.slice(0,7);if(!previous){out.push({Date:date,Open:100,High:100,Low:100,Close:100,Volume:0});previous=market;month=nextMonth;continue;}if(month!==nextMonth)Object.assign(weights,target);const price=field=>value*tickers.reduce((sum,t)=>sum+weights[t]*Number(market[t][field])/Number(previous[t].Close),0),open=price('Open'),close=price('Close');out.push({Date:date,Open:open,High:Math.max(price('High'),open,close),Low:Math.min(price('Low'),open,close),Close:close,Volume:0});const contributions=Object.fromEntries(tickers.map(t=>[t,weights[t]*Number(market[t].Close)/Number(previous[t].Close)])),total=Object.values(contributions).reduce((a,b)=>a+b,0);for(const t of tickers)weights[t]=contributions[t]/total;previous=market;value=close;month=nextMonth;}return addIndicators(out);}

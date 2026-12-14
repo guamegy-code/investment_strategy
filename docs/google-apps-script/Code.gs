@@ -48,6 +48,39 @@ function installTriggers() {
   ScriptApp.newTrigger('runNotificationCheck').timeBased().everyMinutes(10).create();
 }
 
+function previewFredRecovery() {
+  const items = requestEvaluations_(enabledSubscriptions_(), true);
+  Logger.log('FRED_PREVIEW ' + JSON.stringify(items.map(item => ({
+    id:item.strategy_id, date:item.market_data_at, status:item.evaluation_status,
+    blocked:item.blocking_tickers, alerts:(item.alerts || []).map(event => event.type)
+  }))));
+}
+
+function syncFredBaa10y() {
+  const settings = PropertiesService.getScriptProperties();
+  const day = kstDateKey_(new Date());
+  if (settings.getProperty('FRED_SYNC_DAY') === day) return;
+  try {
+    const url = requiredProperty_(settings, 'EVALUATION_API_URL').replace(/\/notification-evaluations$/, '/notification-fred');
+    if (!url.endsWith('/notification-fred')) throw Error('Invalid evaluation URL');
+    const source = UrlFetchApp.fetch('https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAA10Y', {muteHttpExceptions:true});
+    if (source.getResponseCode() !== 200) throw Error('FRED HTTP ' + source.getResponseCode());
+    const csv = source.getContentText().trim();
+    if (!/^observation_date,BAA10Y\r?\n/.test(csv)) throw Error('Invalid BAA10Y CSV');
+    const reply = UrlFetchApp.fetch(url, {
+      method:'post', contentType:'text/csv', muteHttpExceptions:true, followRedirects:false,
+      headers:{Authorization:'Bearer ' + requiredProperty_(settings, 'EVALUATION_API_KEY')}, payload:csv
+    });
+    const result = JSON.parse(reply.getContentText());
+    if (reply.getResponseCode() !== 200 || result.status !== 'fresh' || !result.session || !result.observation)
+      throw Error('Relay HTTP ' + reply.getResponseCode() + ' ' + String(result.error || '').slice(0,120));
+    settings.setProperty('FRED_SYNC_DAY', day);
+    logRun_(0, 0, 'FRED_SYNCED', 'BAA10Y ' + result.observation + ' -> ' + result.session);
+  } catch (error) {
+    logRun_(0, 0, 'FRED_PENDING', safeError_(error));
+  }
+}
+
 function runNotificationCheck() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) { Logger.log('SKIPPED_LOCKED'); return; }
@@ -67,6 +100,7 @@ function runNotificationCheck() {
       logRun_(0, 0, 'SKIPPED_KRX_CLOSED', '한국거래소 휴장일이므로 시장 평가를 다음 거래일로 미룹니다.');
       return;
     }
+    syncFredBaa10y();
     const evaluations = requestEvaluations_(subscriptions);
     const pendingAlerts = [];
     const decisions = [];
@@ -87,6 +121,7 @@ function runNotificationCheck() {
       const summaryDuplicate = Boolean(summary && eventAlreadySent_(eventKey_(summary)));
       const decision = {
         strategy_id: evaluation.strategy_id, market_data_at: evaluation.market_data_at,
+        blocking: evaluation.failureDetails, notice_pending: evaluations.noticePending,
         received_alerts: receivedAlerts, duplicate_alerts: receivedAlerts - alerts.length,
         summary_schedule: evaluation.scheduled_summary?.summary_schedule || null,
         summary_status: !evaluation.scheduled_summary ? 'MISSING' : !summary ? 'NOT_DUE' : summaryDuplicate ? 'DUPLICATE' : 'INCLUDED',
@@ -121,10 +156,14 @@ function runNotificationCheck() {
       });
     });
     const blocked = evaluations.filter(evaluation => evaluation.evaluation_status === 'BLOCKED');
-    if (blocked.length) notifyFailure_(`최신 평가 대기: ${blocked.map(item => `${item.strategy_name || item.strategy_id} (마지막 ${item.market_data_at})`).join(', ')}. 자동 복구를 계속합니다.`);
+    if (blocked.length && !evaluations.noticeManaged) {
+      notifyFailure_('최신 평가 대기\n' + blocked.map(item => (item.strategy_name || item.strategy_id) + ' · 마지막 ' + item.market_data_at + ' · ' + (item.blocking_tickers || []).join(', ')).join('\n'));
+    } else if (!blocked.length && !evaluations.noticePending) {
+      notifyFailure_(null);
+    }
     logRun_(subscriptions.length, pendingAlerts.length, blocked.length ? 'RECOVERING' : 'SUCCESS', JSON.stringify(decisions));
   } catch (error) {
-    try { notifyFailure_('알림 평가 또는 전송을 완료하지 못했습니다. 저장된 작업을 자동 재시도합니다.'); } catch {}
+    try { notifyFailure_('알림 평가 또는 전송을 완료하지 못했습니다.'); } catch {}
     logRun_(0, 0, 'FAILED', safeError_(error));
     throw error;
   } finally {
@@ -278,10 +317,15 @@ function safeError_(error) {
 
 function notifyFailure_(text) {
   const settings = PropertiesService.getScriptProperties();
-  const last = Number(settings.getProperty('LAST_FAILURE_NOTICE_AT') || 0);
-  if (Date.now() - last < 30*60*1000) return;
-  sendTelegram_(`[투자 전략 오류]\n${text}`);
-  settings.setProperty('LAST_FAILURE_NOTICE_AT',String(Date.now()));
+  const key = 'LOCAL_FAILURE_SINCE';
+  const since = settings.getProperty(key);
+  if (text && !since) {
+    sendTelegram_('[투자 전략 오류]\n' + text + '\n자동 재시도 중입니다.');
+    settings.setProperty(key, String(Date.now()));
+  } else if (!text && since) {
+    sendTelegram_('[투자 전략 복구]\n알림 처리 정상화 · ' + Math.floor((Date.now()-Number(since))/60000) + '분 경과');
+    settings.deleteProperty(key);
+  }
 }
 
 function isWeeklySummaryDay_(date) {
@@ -413,7 +457,7 @@ function requestEvaluations_(subscriptions, preview) {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: {Authorization: `Bearer ${key}`},
     payload: JSON.stringify({strategy_ids: subscriptions.map(item => item.strategyId), last_evaluated_dates: lastDates, private_strategies: privateStrategies, preview: preview === true,
-      client_id:notificationClientId_(), recovery_schedule:preview ? [] : recoverySchedule_(), delivery:preview ? null : {token:settings.getProperty?.('TELEGRAM_BOT_TOKEN') || '',chat_id:settings.getProperty?.('TELEGRAM_CHAT_ID') || ''}}),
+      managed_notices:true, client_id:notificationClientId_(), recovery_schedule:preview ? [] : recoverySchedule_(), delivery:preview ? null : {token:settings.getProperty?.('TELEGRAM_BOT_TOKEN') || '',chat_id:settings.getProperty?.('TELEGRAM_CHAT_ID') || ''}}),
   });
   if (response.getResponseCode() !== 200) throw new Error(`평가 API 오류 (${response.getResponseCode()}): ${response.getContentText()}`);
   const payload = JSON.parse(response.getContentText());
@@ -429,6 +473,15 @@ function requestEvaluations_(subscriptions, preview) {
       status: item.status, latest_session: item.latest_session, expected_session: item.expected_session,
     }])),
   }));
+  payload.evaluations.noticeManaged = payload.notice_managed === true;
+  payload.evaluations.noticePending = payload.notice_pending === true;
+  payload.evaluations.forEach(item => {
+    item.failureDetails = (item.blocking_tickers || []).map(ticker => {
+      const data = (payload.price_freshness || {})[ticker] || {};
+      return {ticker, latest:data.latest_session, expected:data.expected_session, retry:data.next_refresh_at,
+        attempts:data.retry_count, error:safeError_(data.last_error || '').slice(0,150)};
+    });
+  });
   return payload.evaluations;
 }
 

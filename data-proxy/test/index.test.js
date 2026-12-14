@@ -773,6 +773,26 @@ test("mapped product strategy inherits source context and reports product weight
   assert.deepEqual(action.source_target_weights, {QQQ: .3, BIL: .7});
 });
 
+test("mapped pension confirmation cancellation reaches the existing Apps Script formatter once", () => {
+  const {source,data}=notificationFixture();
+  const mapped={strategy:{id:'pension',name:'pension',version:1},source:source.strategy.id,
+    products:{QQQ:{PRODUCT_Q:'100%'},BIL:{PRODUCT_C:'100%'}}};
+  data.QQQ[3]={...data.QQQ[0],Date:data.QQQ[3].Date};
+  data.PRODUCT_Q=structuredClone(data.QQQ);
+  data.PRODUCT_C=structuredClone(data.BIL);
+  const snapshot=strategySnapshot([source,mapped],mapped,Object.fromEntries(
+    Object.entries(data).map(([id,rows])=>[id,rows.slice(0,1)])));
+  const {history}=runStrategyIncremental([source,mapped],mapped,data,snapshot);
+  const result=selectNotificationAlerts(history);
+  assert.deepEqual(result.alerts.map(a=>a.type),['PREALERT','PREALERT','UPDATE']);
+  const code=readFileSync(new URL('../../docs/google-apps-script/Code.gs',import.meta.url),'utf8');
+  const render=new Function(code+'\nreturn messageFor_;')();
+  const message=render({...result.alerts.at(-1),strategy_name:'pension'});
+  assert.match(message,/상태 변경 · 매매 없음/);
+  assert.match(message,/확인 중단 .*1\/2일.*현재 경고/);
+  assert.doesNotMatch(message,/한국 실행 예정일/);
+});
+
 test("mapped product deviation uses aggregated KRW product sleeves", () => {
   const {source, data} = notificationFixture();
   const mapped = {
@@ -824,8 +844,9 @@ test("notification selection suppresses allocation-neutral churn and rearms devi
 
   const selected = selectNotificationAlerts(history);
 
-  assert.deepEqual(selected.alerts.map(alert => alert.market_data_at), ["2025-01-03", "2025-01-08"]);
-  assert.ok(selected.alerts.every(alert => alert.type === "PREALERT"));
+  assert.deepEqual(selected.alerts.map(alert => alert.market_data_at), ["2025-01-03", "2025-01-07", "2025-01-08"]);
+  assert.deepEqual(selected.alerts.map(alert => alert.type), ["PREALERT","RESOLVED","PREALERT"]);
+  assert.match(selected.alerts[1].reason_text,/사전주의 조건 해제/);
   assert.equal(selected.state.armed_rules.drift, true);
 });
 

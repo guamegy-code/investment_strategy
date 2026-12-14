@@ -1,4 +1,6 @@
 import {DurableObject} from "cloudflare:workers";
+import {incidentReport, noticeHtml, updateNotice} from './incident.js';
+import {importFred} from "./index.js";
 import worker, {notificationEvaluation, notificationStore,refreshNotificationTicker,loadSharedValuation,recoverValuationState,initializeValuationState} from "./index.js";
 import {NotificationLedger, nextRecoveryTime} from "./notification-ledger.js";
 import {buildValuationTable} from './valuation-basis.js';
@@ -11,6 +13,16 @@ export class ValuationData extends DurableObject {
   }
   recover(definitions,definition,previous,basis) {return recoverValuationState({...this.env,VALUATION_DATA:null},definitions,definition,previous,basis);}
   initializeModel(definitions,definition){return initializeValuationState({...this.env,VALUATION_DATA:null},definitions,definition);}
+  async importFred(csv) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      if (this.refreshWork) await this.refreshWork.catch(()=>{});
+      try {
+        return await importFred({...this.env,VALUATION_DATA:null}, csv);
+      } catch (error) {
+        return {error:error.message};
+      }
+    });
+  }
   async refresh(ticker,options){
     if(!this.refreshWork)this.refreshWork=refreshNotificationTicker({...this.env,VALUATION_DATA:null},ticker,options).finally(()=>{this.refreshWork=null;});
     const result=await this.refreshWork;
@@ -41,7 +53,7 @@ export class NotificationState extends DurableObject {
 }
 
 export class NotificationRecovery extends DurableObject {
-  async pause() { await this.ctx.storage.delete("job"); await this.ctx.storage.deleteAlarm(); }
+  async pause() { await this.ctx.storage.delete("job"); await this.ctx.storage.delete("incident"); await this.ctx.storage.deleteAlarm(); }
   async ensureScheduled() {
     const job=await this.ctx.storage.get("job");
     if(job && !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Math.max(Date.now()+1000,job.next));
@@ -59,14 +71,36 @@ export class NotificationRecovery extends DurableObject {
     const indexKey=`notification-recovery-client:${input.client_id}`;
     if (!(await this.env.MARKET_DATA.get(indexKey))) await this.env.MARKET_DATA.put(indexKey,input.client_id);
   }
-  async telegram(delivery, text) {
-    const result = await fetch(`https://api.telegram.org/bot${delivery.token}/sendMessage`, {
+  async retryNotice() {
+    await this.ctx.storage.transaction(async tx=>{
+      const job=await tx.get("job");
+      if(!job)return;
+      job.next=Math.min(job.next,nextRecoveryTime(false));
+      await tx.put("job",job);
+      await tx.setAlarm(job.next);
+    });
+  }
+  async notice(report, version) {
+    const task = (this.noticeQueue || Promise.resolve()).then(async()=>{
+      const job=await this.ctx.storage.get('job');
+      if (!job?.input.delivery || !job.input.managed_notices || (version && job.version!==version)) return false;
+      await updateNotice(this.ctx.storage,report,(text,id)=>this.telegram(job.input.delivery,noticeHtml(text),id,true));
+      return true;
+    });
+    this.noticeQueue=task.catch(()=>{});
+    return task;
+  }
+  async telegram(delivery, text, messageId, html=false) {
+    const method = messageId ? 'editMessageText' : 'sendMessage';
+    const result = await fetch(`https://api.telegram.org/bot${delivery.token}/${method}`, {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({chat_id:delivery.chat_id, text}), signal:AbortSignal.timeout(20_000),
+      body:JSON.stringify({chat_id:delivery.chat_id, text, message_id:messageId, parse_mode:html?'HTML':undefined}), signal:AbortSignal.timeout(20_000),
     });
     const payload = await result.json();
     if (!result.ok || !payload.ok) {
+      if (messageId && /message is not modified/i.test(payload.description)) return messageId;
       const error = new Error(`Telegram delivery failed (${result.status})`);
+      error.missing=messageId && /message to edit not found/i.test(payload.description);
       error.retryAfter = Number(payload.parameters?.retry_after || 0);
       throw error;
     }
@@ -77,13 +111,14 @@ export class NotificationRecovery extends DurableObject {
     if (!job) return;
     if (job.next > Date.now()+1000) { await this.ctx.storage.setAlarm(job.next); return; }
     job.retryAfter = 0;
-    let ready = false, errorText = null;
+    let ready = false, errorText = null, report;
     try {
       const body = {...job.input, background:true};
       delete body.delivery;
       const request = new Request("https://internal/notification-evaluations", {method:"POST", headers:{Authorization:`Bearer ${this.env.NOTIFICATION_API_KEY}`, "Content-Type":"application/json"}, body:JSON.stringify(body)});
       const reply = await notificationEvaluation(request, this.env);
       const payload = await reply.json();
+      report = incidentReport(payload);
       ready = payload.freshness === "fresh" && payload.evaluations.every(item => item.evaluation_status === "READY");
       for (const evaluation of payload.evaluations) {
         const events = evaluation.alerts || [];
@@ -106,14 +141,20 @@ export class NotificationRecovery extends DurableObject {
       }
       if (!ready) errorText = "필수 시장 자료 또는 미발송 알림의 복구가 진행 중입니다.";
     } catch (error) {
+      ready=false;
+      report={blocked:true,ids:job.input.strategy_ids,failure:report?'지연 알림 전달 확인 대기':'자동 평가 재시도 중'};
       // Never persist upstream exception strings which may include credential URLs.
       errorText = "알림 자동 복구를 완료하지 못했습니다. 저장된 작업을 다시 시도합니다.";
       job.retryAfter = error.retryAfter || 0;
     }
-    if (errorText && job.input.delivery && Date.now() - (job.lastNotice || 0) >= 30*60_000) {
+    if (job.input.managed_notices && (ready || report?.blocked)) {
+      try { await this.notice({...report,background:true},job.version); }
+      catch (error) { ready=false;job.retryAfter=error.retryAfter || 0; }
+    } else if (!job.input.managed_notices && errorText && job.input.delivery && !job.lastNotice) {
       try { await this.telegram(job.input.delivery, `[투자 전략 오류]\n${errorText}`); job.lastNotice = Date.now(); }
       catch { /* Keep the work and retry independently of the error notice. */ }
     }
+    if (ready) job.lastNotice=0;
     job.retries = ready ? 0 : job.retries + 1;
     job.last_error = errorText;
     const scheduled = job.input.recovery_schedule?.map(Date.parse).filter(value=>value>Date.now()).sort((a,b)=>a-b)[0];

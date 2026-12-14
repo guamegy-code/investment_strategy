@@ -12,6 +12,7 @@ import {
 } from "./strategy-runtime.js";
 import {VALUATION_BASIS_VERSION, VALUATION_HISTORY_START, sharedValuationTable, applyValuationTable, calculationBasis} from './valuation-basis.js';
 import {previousUsEquitySession} from './us-market-calendar.js';
+import {incidentReport} from './incident.js';
 
 const CACHE_SECONDS = 60 * 60 * 12;
 const MAX_TICKERS = 20;
@@ -178,6 +179,10 @@ export async function loadLaggedBaaSpread(start, end, {bypassCache = false, qqqR
   ]);
   if (!reply.ok) throw new Error(`BAA10Y: FRED returned ${reply.status}`);
   const csv = await boundedText(reply);
+  return alignBaaSpread(csv, qqq);
+}
+
+function alignBaaSpread(csv, qqq) {
   const observations = csv.trim().split(/\r?\n/).slice(1).map(line => {
     const [date, value] = line.split(",");
     const valid = /^-?\d+(?:\.\d+)?$/.test((value || "").trim());
@@ -200,6 +205,41 @@ export async function loadLaggedBaaSpread(start, end, {bypassCache = false, qqqR
   }
   if (!rows.length) throw new Error("BAA10Y: no observations align to QQQ sessions");
   return rows;
+}
+
+// An authenticated relay may only supply FRED observations. Trading dates
+// and lag are controlled here, never by the sender.
+export async function importFred(env, csv, now = Date.now()) {
+  const expected = expectedCompletedSession('QQQ', now);
+  const cutoff = previousUsEquitySession(expected);
+  const lines = csv.trim().split(/\r?\n/);
+  if (lines.shift() !== 'observation_date,BAA10Y') throw Error('invalid FRED header');
+  let last = '', lastValue = '';
+  for (const line of lines) {
+    const match = /^(\d{4}-\d\d-\d\d),(\d{1,2}(?:\.\d{1,6})?|\.?)$/.exec(line);
+    if (!match || match[1] <= last || !Number.isFinite(Date.parse(match[1])) ||
+        new Date(match[1]).toISOString().slice(0,10) !== match[1]) throw Error('invalid FRED observation');
+    if (last && Date.parse(match[1]) - Date.parse(last) > 3*86400000)
+      throw Error('incomplete FRED series');
+    last = match[1];
+    if (last < expected && match[2] && match[2] !== '.') lastValue = last;
+  }
+  if (last < cutoff || !lastValue || lastValue < previousUsEquitySession(previousUsEquitySession(cutoff)))
+    throw Error('FRED observation pending for ' + cutoff);
+  const qqq = JSON.parse(await env.MARKET_DATA.get('notification-tail:QQQ') || '[]');
+  if (!qqq.length || qqq[0].Date > '2004-01-10' || lines[0].slice(0,10) >= qqq[0].Date)
+    throw Error('incomplete FRED or QQQ history');
+  const sessions = qqq.filter(row => row.Date <= expected && row.Date >= VALUATION_HISTORY_START);
+  if (sessions.at(-1)?.Date !== expected) throw Error('QQQ session pending for ' + expected);
+  const metadata = JSON.parse(await env.MARKET_DATA.get('market-refresh:BAA10Y') || 'null');
+  if (metadata?.latest_session > expected) throw Error('refusing older session');
+  const result = await refreshNotificationTicker(env, 'BAA10Y', {
+    ...COMPOSITE_HISTORY_OPTIONS, now, forceRefresh:true,
+    loadRows: async () => alignBaaSpread(csv, sessions.map(row=>({date:row.Date}))),
+    fredSourceDate:lastValue,
+  });
+  if (result.freshness.status !== 'fresh') throw Error('FRED import failed');
+  return {session:expected, observation:lastValue, status:'fresh'};
 }
 
 function mergePriceRows(existing, incoming) {
@@ -642,6 +682,7 @@ export async function refreshNotificationTicker(env, ticker, {
   historyStart = null,
   preserveAllHistory = false,
   forceRefresh = false,
+  fredSourceDate = null,
 } = {}) {
   if (!env.MARKET_DATA) throw new Error("MARKET_DATA KV binding is not configured");
   const key = `notification-tail:${ticker}`;
@@ -661,7 +702,7 @@ export async function refreshNotificationTicker(env, ticker, {
       && (!metadata?.history_start || metadata.history_start > requiredStart + 86400 || Number(metadata.history_tail_rows || 0) < tailRows);
   const retryAt = Date.parse(metadata?.next_refresh_at || "");
   const sessionSatisfied = latest >= expectedSession;
-  if (metadata?.expected_session === expectedSession
+  if (!fredSourceDate && metadata?.expected_session === expectedSession
       && (!needsHistory && sessionSatisfied || Number.isFinite(retryAt) && now < retryAt)) {
     return {
       rows: existing,
@@ -687,7 +728,7 @@ export async function refreshNotificationTicker(env, ticker, {
     const retained=preserveAllHistory ? merged : merged.slice(-Math.max(tailRows, existing.length));
     rows=env.VALUATION_DATA?await env.VALUATION_DATA.getByName(`indicators:${ticker}`).indicators(retained):addIndicators(retained);
   } catch (error) {
-    if (!existing.length) throw error;
+    if (!existing.length || fredSourceDate) throw error;
     errorMessage = error instanceof Error ? error.message : String(error);
   }
   const latestSession = rows.reduce((date, row) => row.Date > date ? row.Date : date, "");
@@ -697,6 +738,7 @@ export async function refreshNotificationTicker(env, ticker, {
   const completed=satisfied&&(!needsHistory||!errorMessage);
   const nextRefreshAt = completed ? null : new Date(now + (errorMessage?.includes("request budget exhausted") ? 5 : retry.delay) * 1000).toISOString();
   const nextMetadata = {
+    ...(fredSourceDate ? {source:'apps-script-fred', observation_date:fredSourceDate} : {}),
     market: tickerMarket(ticker), expected_session: expectedSession,
     latest_session: latestSession, fetched_at: new Date(now).toISOString(),
     next_refresh_at: nextRefreshAt, retry_count: completed ? 0 : retry.retryCount,
@@ -708,9 +750,8 @@ export async function refreshNotificationTicker(env, ticker, {
     history_tail_rows: Math.max(metadata?.history_tail_rows || 0, !errorMessage ? tailRows : 0),
     ...(errorMessage ? {last_error: errorMessage} : {}),
   };
-  const writes = [env.MARKET_DATA.put(metadataKey, JSON.stringify(nextMetadata))];
-  if (rowsChanged) writes.push(env.MARKET_DATA.put(key, JSON.stringify(rows)));
-  await Promise.all(writes);
+  if (rowsChanged) await env.MARKET_DATA.put(key, JSON.stringify(rows));
+  await env.MARKET_DATA.put(metadataKey, JSON.stringify(nextMetadata));
   return {
     rows,
     freshness: {...nextMetadata, upstream_checked: true, rows_changed: rowsChanged},
@@ -753,7 +794,7 @@ export async function notificationEvaluation(request, env) {
   if (!ids.length || ids.length > 20) throw new Error("strategy_ids must contain 1-20 values");
   if (!preview && !body.background && env.NOTIFICATION_JOBS && client !== "legacy") {
     const publicIds = ids.filter(id => !body.private_strategies?.some(item => item.strategy_id === id));
-    if (publicIds.length) await env.NOTIFICATION_JOBS.getByName(client).register({strategy_ids:publicIds, client_id:client, delivery:body.delivery || null, recovery_schedule:body.recovery_schedule || []}, "pending");
+    if (publicIds.length) await env.NOTIFICATION_JOBS.getByName(client).register({strategy_ids:publicIds, client_id:client, managed_notices:body.managed_notices===true, delivery:body.delivery || null, recovery_schedule:body.recovery_schedule || []}, "pending");
   }
   const requestBudget = {remaining:40};
   const publicDefinitions = await loadDefinitions(env, ids, requestBudget);
@@ -912,7 +953,20 @@ export async function notificationEvaluation(request, env) {
   };
   if (!preview && !body.background && env.NOTIFICATION_JOBS && client !== "legacy") {
     const publicIds = selected.filter(def => !body.private_strategies?.some(item => item.strategy_id === def.strategy.id)).map(def => def.strategy.id);
-    if (publicIds.length) await env.NOTIFICATION_JOBS.getByName(client).register({strategy_ids: publicIds, client_id: client, delivery: body.delivery || null, recovery_schedule:body.recovery_schedule || []}, evaluations.some(item => item.alerts.length) ? "pending" : payload.freshness);
+    if (publicIds.length) {
+      const jobs=env.NOTIFICATION_JOBS.getByName(client);
+      const report=incidentReport(payload);
+      await jobs.register({strategy_ids:publicIds, client_id:client, managed_notices:body.managed_notices===true, delivery:body.delivery || null, recovery_schedule:body.recovery_schedule || []},
+        report.blocked || evaluations.some(item=>item.alerts.length) ? 'pending' : payload.freshness);
+      if (body.managed_notices===true && body.delivery?.token && body.delivery?.chat_id) {
+        try { payload.notice_managed=await jobs.notice(report); }
+        catch {
+          payload.notice_managed=true;
+          payload.notice_pending=true;
+          await jobs.retryNotice();
+        }
+      }
+    }
   }
   return response(payload, 200, {"Cache-Control": "no-store"});
 }
@@ -1169,6 +1223,18 @@ export default {
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") return new Response(null, {headers: CORS_HEADERS});
     const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname === '/notification-fred') {
+      try {
+        requireNotificationAuth(request,env);
+        const csv = await boundedText(request, 500000);
+        const store = env.VALUATION_DATA?.getByName('prices:BAA10Y');
+        if (store) await env.VALUATION_DATA.getByName('prices:QQQ').refresh('QQQ',COMPOSITE_HISTORY_OPTIONS);
+        const result = store ? await store.importFred(csv) : await importFred(env,csv);
+        return response(result, result.error ? 400 : 200);
+      } catch(error) {
+        return response({error:error.message},error.message === 'unauthorized' ? 401 : 400);
+      }
+    }
     if(request.method==='GET'&&url.pathname==='/valuation-scores'){
       try{return await publicValuation(request,env);}
       catch(error){return response({status:'pending',error:String(error.message||error)},503,{'Cache-Control':'no-store'});}
