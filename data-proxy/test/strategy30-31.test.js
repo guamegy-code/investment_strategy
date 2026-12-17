@@ -25,7 +25,8 @@ test('30/31 interrupted confirmation notifies once across snapshots and quiet da
     const start=selectNotificationAlerts([watchDay(def,26,'BULL',1)]);
     const next=selectNotificationAlerts([watchDay(def,27,'BULL',2)],JSON.parse(JSON.stringify(start.state)));
     assert.equal(start.alerts[0].type,'PREALERT');
-    assert.deepEqual(next.alerts,[]);
+    assert.deepEqual(next.alerts.map(a=>a.type),['UPDATE']);
+    assert.match(next.alerts[0].reason_text,/확인 진행 .*2\/3일/);
     const pause=selectNotificationAlerts([],next.state);
     assert.deepEqual(pause.state.confirmation_watches,next.state.confirmation_watches);
     for(const prior of [pause.state,{latest_context:next.state.latest_context,warning_pending:true}]){
@@ -49,13 +50,39 @@ test('30/31 merge a replacement or completion with the same-day signal',()=>{
     assert.equal(swap.state.confirmation_watches[0].desired,'BEAR');
     const finish=watchDay(def,28,null,0,'BULL',{state_changes:[{name:'trend_mode',previous:'CAUTION',current:'BULL'}]});
     const path=[start,watchDay(def,27,'BULL',2),finish];
-    assert.deepEqual(selectNotificationAlerts(path).alerts.map(a=>a.type),['PREALERT','RESOLVED']);
+    assert.deepEqual(selectNotificationAlerts(path).alerts.map(a=>a.type),['PREALERT','UPDATE','RESOLVED']);
     finish.target={QQQ:1};
     finish.notificationContext.target_deviation=.2;
     const trade=selectNotificationAlerts(path);
-    assert.deepEqual(trade.alerts.map(a=>a.type),['PREALERT','REBALANCE']);
-    assert.match(trade.alerts[1].reason_text,/확인 완료/);
-    assert.doesNotMatch(trade.alerts[1].reason_text,/사전주의 없이/);
+    assert.deepEqual(trade.alerts.map(a=>a.type),['PREALERT','UPDATE','REBALANCE']);
+    assert.match(trade.alerts[2].reason_text,/확인 완료/);
+    assert.doesNotMatch(trade.alerts[2].reason_text,/사전주의 없이/);
+  }
+});
+
+test('BEAR advances once per session across a trade and repairs missing day-two watches',()=>{
+  for(const def of definitions){
+    let state={};
+    for(let i=1;i<=10;i++){
+      const row=watchDay(def,10+i,i<10?'BEAR':null,i,i<10?'CAUTION':'BEAR');
+      const ctx=row.notificationContext;
+      if(i<10)ctx.confirmations[0].required_days=10;
+      else ctx.state_changes=[{name:'trend_mode',previous:'CAUTION',current:'BEAR'}];
+      if([1,5,10].includes(i)){row.target={BIL:1};ctx.target_deviation=.3;}
+      const result=selectNotificationAlerts([row],state);
+      assert.deepEqual(result.alerts.map(a=>a.type),[row.target?'REBALANCE':'UPDATE']);
+      assert.ok(result.alerts[0].reason_text.includes(i+'/10일'));
+      assert.equal(result.state.confirmation_watches.length,i<10?1:0);
+      state=JSON.parse(JSON.stringify(result.state));
+      if(i===2){
+        state.confirmation_watches=[];
+        state.warning_pending=false;
+        const stop=selectNotificationAlerts([watchDay(def,13)],state);
+        assert.match(stop.alerts[0].reason_text,/확인 중단 .*2\/10일/);
+      }
+      if(!row.target)assert.deepEqual(selectNotificationAlerts([row],state).alerts,[]);
+      assert.deepEqual(selectNotificationAlerts([],state).alerts,[]);
+    }
   }
 });
 

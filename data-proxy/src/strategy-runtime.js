@@ -440,9 +440,20 @@ function confirmationExplanation(item,policy){
 export function selectNotificationAlerts(history,notificationState={}){
   let deviationArmed=Boolean(notificationState.deviation_armed),armedRules={...(notificationState.armed_rules||{})},latestContext=refreshNotificationDisplay(notificationState.latest_context||null),warningPending=Boolean(notificationState.warning_pending);
   // Older snapshots only recorded the latest candidates and a pending flag.
-  let watches=notificationState.confirmation_watches ?? (warningPending
+  let watches=[...(notificationState.confirmation_watches ?? (warningPending
     ? (latestContext?.confirmations||[]).filter(item=>criticalConfirmation(item,latestContext?.notification_policy))
-    : []);
+    : []))];
+  // Previously a trade on day one suppressed the watch. Recover active
+  // candidates from evaluated snapshots without replaying earlier alerts.
+  if(Array.isArray(notificationState.confirmation_watches)){
+    for(const item of latestContext?.confirmations||[]){
+      if(criticalConfirmation(item,latestContext.notification_policy) &&
+         !watches.some(w=>w.name===item.name && w.desired===item.desired)){
+        watches.push({...item,since:item.days===1?latestContext.date:undefined});
+      }
+    }
+  }
+  if(watches.length)warningPending=true;
   const warnedStates={...(notificationState.warned_states||{})};
   const warnedRules={...(notificationState.warned_rules||{})};
   if(warningPending && !notificationState.warned_states){
@@ -481,6 +492,10 @@ export function selectNotificationAlerts(history,notificationState={}){
       for(const watch of watches){
         const candidate=context.confirmations.find(item=>item.name===watch.name && item.desired===watch.desired);
         if(candidate){
+          if(candidate.days>watch.days && candidate.days<candidate.required_days){
+            const config=policy?.states?.[candidate.name];
+            followups.push(`${config?.label||candidate.name}: ${notificationStateValue(config,candidate.desired)} 확인 진행 (${candidate.days}/${candidate.required_days}일)`);
+          }
           active.push({...candidate,since:watch.since});
           continue;
         }
@@ -493,7 +508,7 @@ export function selectNotificationAlerts(history,notificationState={}){
         const start=watch.since ? watch.since+' 시작 · ' : '';
         if(current===watch.desired)completed.add(watch.name);
         followups.push(current===watch.desired
-          ? label+': '+desired+' 확인 완료 ('+start+watch.required_days+'일 충족)'
+          ? label+': '+desired+' 확인 완료 ('+start+watch.required_days+'/'+watch.required_days+'일 충족)'
           : label+': '+desired+' 확인 중단 ('+start+watch.days+'/'+watch.required_days+'일) · 현재 '+notificationStateValue(config,current));
       }
       watches=active;
@@ -517,10 +532,10 @@ export function selectNotificationAlerts(history,notificationState={}){
       const informational=!ruleDetails.length&&!confirmationStarts.length&&stateKinds.every(kind=>kind==='resolved'||kind==='update');
       const onlyResolved=informational&&stateKinds.every(kind=>kind==='resolved')&&(resolvedDetails.length>0||stateKinds.length>0)&&!hasWarnings();
       const type=actionable?'REBALANCE':onlyResolved?'RESOLVED':informational?'UPDATE':'PREALERT';
+      for(const item of confirmationStarts){
+        if(!watches.some(w=>w.name===item.name && w.desired===item.desired))watches.push({...item,since:row.date});
+      }
       if(type==='PREALERT'){
-        for(const item of confirmationStarts){
-          if(!watches.some(w=>w.name===item.name && w.desired===item.desired))watches.push({...item,since:row.date});
-        }
         for(const [i,change] of relevantChanges.entries()){
           if(stateKinds[i]==='warning')warnedStates[change.name]=change.current;
         }
@@ -551,7 +566,7 @@ export function selectNotificationAlerts(history,notificationState={}){
         source_current_weights:context.source_current_weights||null,
         source_target_weights:context.source_target_weights||null,
       });
-      warningPending=type==='PREALERT'||(!actionable && hasWarnings());
+      warningPending=type==='PREALERT'||watches.length>0||(!actionable && hasWarnings());
     }
     latestContext=refreshNotificationDisplay(context);
   }
