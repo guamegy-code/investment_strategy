@@ -923,7 +923,7 @@ export async function notificationEvaluation(request, env) {
     const events = history.filter(row => row.target && Number(row.notificationContext?.target_deviation || 0) > 1e-8 && row.date > prior);
     const event = events.at(-1);
     const alertMetadata = {
-      ...(calculationDefinition(definitions, definition)?.signal_model === "kospi-k01-v1" ? {signal_market:"KRX"} : {}),
+      ...(["kospi-k01-v1","kospi-k02-v1","kospi-k03-v1"].includes(calculationDefinition(definitions, definition)?.signal_model) ? {signal_market:"KRX"} : {}),
       strategy_id: definition.strategy.id,
       strategy_name: definition.strategy.name,
       strategy_version: String(definition.strategy.version || ""),

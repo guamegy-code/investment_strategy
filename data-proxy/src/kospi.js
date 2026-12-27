@@ -1,4 +1,4 @@
-/** K01 v1. Keep this function self-contained for the browser's calculation worker.
+/** K01, K02 and K03. Keep this function self-contained for the browser's calculation worker.
  * All state advances on KRX closes, including dates missing from product quotes.
  */
 export function kospiSessions(data, tickers, memory = {}) {
@@ -97,7 +97,30 @@ export function kospiSessions(data, tickers, memory = {}) {
       target = Math.min(target, state.cap + (1-state.cap)*state.release/3);
     const wait = state.previous === 0 && target>0 && vol>=.025;
     state.previous = target;
-    return wait ? 0 : Math.min(target, state.trim ? .8 : 1);
+    const k01 = wait ? 0 : Math.min(target, state.trim ? .8 : 1);
+    // K98 uses the K84 target when EMA200 is flat or falling.
+    const k02 = rising ? k01 : target;
+
+    // K03-C: consume a dip even when the five-day shock vetoes the buy.
+    // Each timer includes the signal close. Count index sessions only.
+    const k = state.k03 ??= {armed:true, lock:0, dip:0, recovery:0};
+    if (gap > -.02) k.armed = true;
+    if (!k.lock && k.armed && gap <= -.04 && vol < .015) {
+      k.armed = false;
+      k.lock = 20;
+      k.dip = change(5) > -.06 ? 20 : 0;
+    }
+    if (vol >= .0175) k.dip = 0;
+    const adjusted = k.dip ? 1 : k02;
+    // Compare consecutive pre-override weights, not the final K03 weights.
+    if (k.prior < .5 && adjusted >= .5 && vol >= .025) k.recovery = 20;
+    if (gap < -.03 || adjusted === 0) k.recovery = 0;
+    k.prior = adjusted;
+    const k03 = k.recovery ? 1 : adjusted;
+    if (k.lock) k.lock--;
+    if (k.dip) k.dip--;
+    if (k.recovery) k.recovery--;
+    return {k01, k02, k03};
   }
   const latest = mapped ? products.map(t => data[t].at(-1)?.Date || '').sort()[0] : '9999';
   for (const row of data[index]) {
@@ -135,7 +158,7 @@ export function kospiSessions(data, tickers, memory = {}) {
       prices.BIL = {open:won, close:won};
     }
     if (!Object.values(prices).every(q => q.open>0 && q.close>0)) throw Error('Invalid K01 prices on '+date);
-    rows.push({date, market:{...prices,KOSPI:{...prices[index],k01:weight}}, valuationMarket:prices});
+    rows.push({date, market:{...prices,KOSPI:{...prices[index],...weight}}, valuationMarket:prices});
   }
   return rows;
 }

@@ -13,7 +13,10 @@ async function load({useBundle=true}={}){
     strategies:[{id:'visible',path:'visible.yaml',enabled:true},{id:'hidden-source',path:'hidden.yaml',enabled:true}],
     ...(useBundle?{enabled_bundle:'enabled.json'}:{})};
   const replies=new Map([['/manifest.json',manifest],['/enabled.json',[visible,hiddenSource]],['/visible.yaml',visible],['/hidden.yaml',hiddenSource]]);
+  const element=()=>({prepend(){},append(){},addEventListener(){},closest:element,
+    querySelector:element,querySelectorAll:()=>[]});
   const context=vm.createContext({URL,Set,Array,String,Promise,
+    document:{createElement:element},$:element,MutationObserver:class{observe(){}},
     bundle:{strategy_manifest_url:'https://fixture.test/manifest.json'},window:{location:{href:'https://fixture.test/'}},
     loadUiState:()=>({importedDefinitions:[{strategy:{id:'hidden-source',version:999}},{strategy:{id:'hidden-import'}},{strategy:{id:'custom'}}]}),
     migrateStrategyDefinition:value=>value,parseYaml:JSON.parse,definitions:[],

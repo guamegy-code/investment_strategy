@@ -5,16 +5,35 @@ import {notificationEvaluation} from '../data-proxy/src/index.js';
 import {kospiSessions} from '../data-proxy/src/kospi.js';
 import {krwCashRows} from '../data-proxy/src/krw-cash.js';
 import {parseYaml,runStrategy,strategySnapshot,runStrategyIncremental,strategyTickers,selectNotificationAlerts} from '../data-proxy/src/strategy-runtime.js';
-const {data,expected}=JSON.parse(readFileSync(0,'utf8'));
+import {C} from './kospi_speed.mjs';
+import {dates,simulate} from './kospi_relative.mjs';
+const k03=Object.fromEntries(dates.map((d,i)=>[d,C[i]]));
+const reference=simulate(C);
+const {data,expected,k98}=JSON.parse(readFileSync(0,'utf8'));
 const cash=krwCashRows(Date.parse('1996-12-11')/1000,Date.parse('2026-12-25')/1000);
 const daily=new Map(cash.map(r=>[r.date,r.close]));
 data['^KS11'].forEach((row,i)=>assert.ok(Math.abs(data.KRW_CASH[i]-daily.get(row.Date))<1e-8));
 data.KRW_CASH=cash.map(r=>({Date:r.date,Open:r.open,Close:r.close}));
-const defs=['K01_kospi_trend','K01P_kospi_kodex'].map(name=>parseYaml(readFileSync('strategies/'+name+'.yaml','utf8')));
+const defs=['K01_kospi_trend','K01P_kospi_kodex','K02_kospi_regime','K03_kospi_recovery'].map(name=>parseYaml(readFileSync('strategies/'+name+'.yaml','utf8')));
 const rows=kospiSessions(data,strategyTickers(defs,defs[0]));
+// Resume inside both 20-session windows, including across non-trading days.
+const tickers=strategyTickers(defs,defs[3]);
+let memory={},offset=0;
+const cashByDay=new Map(data.KRW_CASH.map(q=>[q.Date,q]));
+const seen=new Set();
+for(let i=0;i<data['^KS11'].length;i+=7){
+  const index=data['^KS11'].slice(i,i+7);
+  const chunk=kospiSessions({'^KS11':index,KRW_CASH:index.map(q=>cashByDay.get(q.Date))},tickers,memory);
+  for(const row of chunk)assert.deepEqual(row,rows[offset++]);
+  memory=JSON.parse(JSON.stringify(memory));
+  for(const timer of ['dip','recovery'])if(memory.k03?.[timer]>0)seen.add(timer);
+}
+assert.equal(offset,rows.length);
+assert.equal(seen.size,2);
 assert.equal(rows[0].date,'1997-12-23');
 assert.deepEqual(strategyTickers(defs,defs[0]),['^KS11','KRW_CASH']);
 assert.deepEqual(strategyTickers(defs,defs[1]),['^KS11','226490.KS','488770.KS']);
+assert.ok(rows.every(row=>Math.abs(row.market.KOSPI.k02-k98[row.date])<1e-9));
 assert.equal(rows.length,Object.keys(expected).length);
 const differences=rows.filter(r=>Math.abs(expected[r.date]-r.market.KOSPI.k01)>1e-9);
 console.log('K96',rows.length,differences.length,differences.slice(0,4).map(r=>[r.date,expected[r.date],r.market.KOSPI.k01]));
@@ -43,12 +62,22 @@ function report(label,history){
 }
 vm.runInContext(source.slice(0,source.indexOf('function indicatorTickerData(')).replace('\napplyImmediateUiState(savedUiState);',''),context);
 vm.runInContext(source.slice(source.indexOf('const SIMPLE_ROTATION_ASSET_CLASSES={'),source.indexOf('function mountDateRangePicker(')),context);
+const originalWeights=expected;
 for(const def of defs){
+  const expected=def===defs[3]?k03:def===defs[2]?k98:originalWeights;
   const tickers=strategyTickers(defs,def);
   const end=tickers.map(t=>data[t].at(-1).Date).sort()[0];
   const prices=Object.fromEntries(tickers.map(t=>[t,data[t].filter(r=>r.Date<=end)]));
   const history=runStrategy(defs,def,prices);
   report(def.strategy.id,history);
+  if(def===defs[3]){
+    assert.equal(history.length,C.length);
+    history.forEach((r,i)=>{
+      assert.equal(r.date,dates[i]);
+      assert.equal(rows[i].market.KOSPI.k03,C[i],r.date);
+      assert.ok(Math.abs(r.value-reference[i])<1e-9,r.date);
+    });
+  }
   if(!def.source){
     const common=history.filter(r=>r.date>='2007-05-31');
     report('KRW_CASH common',common.map(r=>({...r,value:r.value/common[0].value})));
@@ -62,7 +91,7 @@ for(const def of defs){
   const cut=history.at(-101).date;
   const slice=fn=>Object.fromEntries(tickers.map(t=>[t,prices[t].filter(r=>fn(r.Date))]));
   const snapshot=strategySnapshot(defs,def,slice(d=>d<=cut));
-  if(def.source)await checkTelegram(def,prices,snapshot);
+  if(def.source||def===defs[3])await checkTelegram(def,prices,snapshot);
   const resumed=runStrategyIncremental(defs,def,slice(d=>d>=cut),JSON.parse(JSON.stringify(snapshot)));
   if(def.source){
     const prior=structuredClone(snapshot);
@@ -130,7 +159,7 @@ async function checkTelegram(def,prices,snapshot){
     assert.doesNotMatch(text,/\^KS11/);
     assert.equal(event.notification_display.market[0].ticker_code,'^KS11');
     console.log(text.replace(/<\/?(code|b)>/g,''));
-    for(const key of ['한국 신호 기준일','시장 상태','코스피 목표 비중','120일 고점 대비','목표 괴리','포트폴리오 비중','KODEX 코스피','KODEX 머니마켓액티브','<code>','%p'])
+    for(const key of ['한국 신호 기준일','시장 상태','코스피 목표 비중','120일 고점 대비','목표 괴리','포트폴리오 비중',...(def.source?['KODEX 코스피','KODEX 머니마켓액티브']:[]),'<code>','%p'])
       assert.ok(text.includes(key),key);
     assert.doesNotMatch(text,/미국 신호|undefined|NaN/);
     if(event===change) assert.match(text,/다음 한국 거래일 시가/);

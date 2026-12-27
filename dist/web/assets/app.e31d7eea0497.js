@@ -42,7 +42,7 @@ function instrumentName(ticker, labels = {}, overrides = instrumentNameOverrides
     (typeof label === 'string' && label.trim()) || ticker;
 }
 
-/** K01 v1. Keep this function self-contained for the browser's calculation worker.
+/** K01, K02 and K03. Keep this function self-contained for the browser's calculation worker.
  * All state advances on KRX closes, including dates missing from product quotes.
  */
 function kospiSessions(data, tickers, memory = {}) {
@@ -141,7 +141,30 @@ function kospiSessions(data, tickers, memory = {}) {
       target = Math.min(target, state.cap + (1-state.cap)*state.release/3);
     const wait = state.previous === 0 && target>0 && vol>=.025;
     state.previous = target;
-    return wait ? 0 : Math.min(target, state.trim ? .8 : 1);
+    const k01 = wait ? 0 : Math.min(target, state.trim ? .8 : 1);
+    // K98 uses the K84 target when EMA200 is flat or falling.
+    const k02 = rising ? k01 : target;
+
+    // K03-C: consume a dip even when the five-day shock vetoes the buy.
+    // Each timer includes the signal close. Count index sessions only.
+    const k = state.k03 ??= {armed:true, lock:0, dip:0, recovery:0};
+    if (gap > -.02) k.armed = true;
+    if (!k.lock && k.armed && gap <= -.04 && vol < .015) {
+      k.armed = false;
+      k.lock = 20;
+      k.dip = change(5) > -.06 ? 20 : 0;
+    }
+    if (vol >= .0175) k.dip = 0;
+    const adjusted = k.dip ? 1 : k02;
+    // Compare consecutive pre-override weights, not the final K03 weights.
+    if (k.prior < .5 && adjusted >= .5 && vol >= .025) k.recovery = 20;
+    if (gap < -.03 || adjusted === 0) k.recovery = 0;
+    k.prior = adjusted;
+    const k03 = k.recovery ? 1 : adjusted;
+    if (k.lock) k.lock--;
+    if (k.dip) k.dip--;
+    if (k.recovery) k.recovery--;
+    return {k01, k02, k03};
   }
   const latest = mapped ? products.map(t => data[t].at(-1)?.Date || '').sort()[0] : '9999';
   for (const row of data[index]) {
@@ -179,7 +202,7 @@ function kospiSessions(data, tickers, memory = {}) {
       prices.BIL = {open:won, close:won};
     }
     if (!Object.values(prices).every(q => q.open>0 && q.close>0)) throw Error('Invalid K01 prices on '+date);
-    rows.push({date, market:{...prices,KOSPI:{...prices[index],k01:weight}}, valuationMarket:prices});
+    rows.push({date, market:{...prices,KOSPI:{...prices[index],...weight}}, valuationMarket:prices});
   }
   return rows;
 }
@@ -887,7 +910,7 @@ const FX_TICKER_BY_SUFFIX = {'.KS': 'KRW=X', '.KQ': 'KRW=X'};
 const TDF2050_PROXY_COMPONENT_WEIGHTS = {SPY:.4081,VXUS:.3339,BND:.258};
 const KRW_ADJUSTED_SUFFIX = '_KRW';
 const DATA_PROXY_TICKER_PATTERN = /^[A-Z0-9_.^=:-]{1,24}$/;
-const KNOWN_MARKET_FIELDS = new Set(['k01','open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
+const KNOWN_MARKET_FIELDS = new Set(['k01','k02','k03','open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
 function definitionById(id, all=definitions){return all.find(item=>item?.strategy?.id===id)||null;}
 function krwAdjustedBaseTicker(ticker){const value=String(ticker||'').toUpperCase();return value.endsWith(KRW_ADJUSTED_SUFFIX)?value.slice(0,-KRW_ADJUSTED_SUFFIX.length):null;}
 function isKrwAdjustedTicker(ticker){return Boolean(krwAdjustedBaseTicker(ticker));}
@@ -898,7 +921,7 @@ function strategyDependencies(def, all=definitions, seen=new Set()){
   if(seen.has(def.strategy.id))throw Error(`source 전략이 순환 참조합니다: ${def.strategy.id}`);
   const nextSeen=new Set([...seen,def.strategy.id]),source=def.source?definitionById(def.source,all):def;
   if(!source)throw Error(`source 전략을 찾을 수 없습니다: ${def.source}`);
-  if(source.signal_model==='kospi-k01-v1')return {calculation:source,tickers:def.source?['^KS11',...Object.values(def.products).flatMap(item=>Object.keys(item))]:source.assets.required.includes('BIL')?['^KS11','BIL','KRW=X']:[...source.assets.required]};
+  if(['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1'].includes(source.signal_model))return {calculation:source,tickers:def.source?['^KS11',...Object.values(def.products).flatMap(item=>Object.keys(item))]:source.assets.required.includes('BIL')?['^KS11','BIL','KRW=X']:[...source.assets.required]};
   const base=def.source?strategyDependencies(source,all,nextSeen):{calculation:source,tickers:[...(source.assets?.required||[]),...(source.assets?.observations||[])]};
   const tickers=[...new Set([...base.tickers,...Object.values(def.products||{}).flatMap(value=>Object.keys(value||{}))])];
   if(base.calculation.valuation?.fx_ticker)tickers.push(base.calculation.valuation.fx_ticker);
@@ -1095,7 +1118,7 @@ runWithData=function(def,data,availableDefinitions=definitions,options={}){
   // source signals still use the source market, while target_deviation() sees
   // the aggregated KRW market values of the mapped products.
   const removeFx=mappedToKrwProducts?false:calculation.valuation?.currency==='USD'?true:calculation.valuation?false:(options.removeFx??true),optional=rotationOptionalTickers(def,availableDefinitions);
-  const valued=applyValuationData(calculation,data),rows=calculation.signal_model==='kospi-k01-v1'?kospiSessions(data,validation.tickers):recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
+  const valued=applyValuationData(calculation,data),rows=['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1'].includes(calculation.signal_model)?kospiSessions(data,validation.tickers):recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
   if(!rows.length)throw Error('지표 초기 계산 구간 이후에 공통 거래일이 남아 있지 않습니다.');
   const runtime=resolve(def,all,removeFx),portfolio=new Portfolio();
   for(const row of rows){portfolio.update(portfolioPrices(row.market,'open',removeFx,holdings),row.date);const signal=runtime.step(row.date,row.market,portfolio);if(!portfolio.history.length)portfolio.start(signal.target,signal.days,row.date,signal.reason||'INITIAL');else if(signal.rebalance)portfolio.start(signal.target,signal.days,row.date,signal.reason||'RULE');portfolio.record(row.date,portfolioPrices(row.market,'close',removeFx,holdings),signal.state);}
@@ -1438,7 +1461,7 @@ function populateAnalysisPeriod(full=false){
     .sort();
   if(!dates.length)return;
   const start=$('start-date'),end=$('end-date'),first=dates[0],last=dates.at(-1);
-  const kospi=[...dashboardResults.values()].find(([def])=>def.signal_model==='kospi-k01-v1');
+  const kospi=[...dashboardResults.values()].find(([def])=>['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1'].includes(def.signal_model));
   const previous=loadUiState();
   const availableFrom=kospi?.[1][0]?.date;
   if(full || (availableFrom && (!previous.kospiHistoryFrom || availableFrom<previous.kospiHistoryFrom))){
@@ -2860,7 +2883,7 @@ if(detailCurrencyToggle){
 function syncDetailCurrencyChoice(){
   const toggle=$('detail-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('detail-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source)||definition?.signal_model==='kospi-k01-v1',label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1'].includes(definition?.signal_model),label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;detailFxHistories.clear();}
@@ -2868,7 +2891,7 @@ function syncDetailCurrencyChoice(){
 function syncIndicatorCurrencyChoice(){
   const toggle=$('indicator-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('indicator-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source)||definition?.signal_model==='kospi-k01-v1',label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1'].includes(definition?.signal_model),label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;indicatorFxHistories.clear();}

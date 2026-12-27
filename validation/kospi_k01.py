@@ -35,4 +35,4 @@ if __name__ == '__main__':
     print('Original K96 changes', diff[diff > 1e-9].index.tolist())
     assert diff.iloc[1:].max() < 1e-9
     subprocess.run(['node', 'validation/kospi_k01.mjs'], cwd=ROOT, check=True,
-                   input=json.dumps(dict(data=data, expected=signals['K96'].to_dict())), text=True)
+                   input=json.dumps(dict(data=data, expected=signals['K96'].to_dict(), k98=signals['K98'].to_dict())), text=True)
