@@ -10,7 +10,7 @@ const worker = readFileSync(new URL('data-proxy/src/strategy-runtime.js', root),
 const browserCore = browser.slice(browser.indexOf('function pct('), browser.indexOf('function resolve(def, all)'));
 const contexts = [
   ['browser', browserCore],
-  ['worker', worker.replace(/^export /gm, '')],
+  ['worker', worker.replace(/^import .*kospi\.js';$/m, '').replace(/^export /gm, '')],
 ].map(([name, code]) => {
   const context = vm.createContext({});
   vm.runInContext(`${code}\nglobalThis.Runtime=Declarative;globalThis.periodKey=period;`, context);

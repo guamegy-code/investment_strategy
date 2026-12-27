@@ -1,3 +1,4 @@
+import {instrumentName} from '../../data-proxy/src/instrument-names.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -180,7 +181,7 @@ test('indicator editor accepts a product code and adds a new ticker column',()=>
   assert.match(template,/<details id="indicator-editor"[\s\S]*?id="indicator-compare-form"[\s\S]*?id="indicator-matrix"/);
   assert.match(template,/컬럼 추가/);
   assert.match(source,/function normalizeComparisonTicker\(value\)/);
-  assert.match(source,/await fetchProxyTickerData\(data,\[ticker\],start,isIndicatorProductCode\(ticker\)\)/);
+  assert.match(source,/await fetchProxyTickerData\(data,\[ticker\],start,true\)/);
   assert.match(source,/indicatorSelection\.add\(`\$\{ticker\}\|Close`\)/);
   assert.match(source,/refreshIndicatorTickerCatalog\(data\)/);
   assert.match(source,/await renderIndicators\(\)/);
@@ -195,14 +196,24 @@ test('custom indicator columns expose a persisted remove button',()=>{
   assert.match(source,/refreshIndicatorTickerCatalog\(data\)/);
 });
 
-test('only Korean product codes replace codes with product names in the indicator UI',()=>{
-  assert.match(source,/indicatorTickerLabels:\{\.\.\.indicatorTickerLabels\}/);
-  assert.match(source,/fetchProxyTickerData\(data,\[ticker\],start,isIndicatorProductCode\(ticker\)\)/);
-  assert.match(source,/payload\.labels\|\|\{\}/);
-  assert.match(source,/function isIndicatorProductCode\(ticker\)/);
-  assert.match(source,/\[0-9A-Z\]\{6\}\\\.\(\?:KS\|KQ\)/);
-  assert.match(source,/return isIndicatorProductCode\(ticker\)\?\(indicatorTickerLabels\[ticker\]\|\|productDisplayNames\[ticker\]\|\|ticker\):ticker/);
-  assert.match(source,/delete indicatorTickerLabels\[ticker\]/);
+test('indicator research labels KOSPI without changing the selection key',()=>{
+  const code=source.slice(source.indexOf('function indicatorDisplayTicker('),source.indexOf('const productNamedIndicatorSetup='));
+  const button={dataset:{ticker:'^KS11'}},option={value:'^KS11'},badge={textContent:'^KS11 · 종가'};
+  const document={querySelectorAll:selector=>selector.includes('badge')?[badge]:[button]};
+  const label=Function('document','$','indicatorTickerLabels','instrumentName',code+';localizeIndicatorProductNames();return indicatorDisplayTicker;')(
+    document,()=>({options:[option]}),{'^KS11':'KOSPI Composite Index'},instrumentName);
+  assert.equal(button.textContent,'코스피 종합지수 (KOSPI)');
+  assert.equal(option.textContent,button.textContent);
+  assert.equal(badge.textContent,'코스피 종합지수 (KOSPI) · 종가');
+  assert.equal(option.value,'^KS11');
+  assert.equal(button.dataset.ticker,'^KS11');
+  assert.equal(label('QQQ'),'QQQ');
+});
+
+test('indicator research requests unknown names and escapes display text',()=>{
+  assert.ok(source.includes('requested.some(ticker=>!configuredInstrumentName(ticker))'));
+  assert.ok(source.includes('tooltipEscape(indicatorDisplayTicker(ticker))'));
+  assert.ok(source.includes('delete indicatorTickerLabels[ticker]'));
 });
 
 test('saved UI controls are restored before asynchronous dashboard loading',()=>{

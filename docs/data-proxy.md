@@ -4,6 +4,21 @@
 위한 안내입니다. 전략을 작성하는 방법은 [YAML 전략 안내](strategy.md), 알림을 받는 방법은
 [전략 사용자 안내](strategy-user-guide.md)를 참고하세요.
 
+## 종목과 지수의 표시 이름
+
+[공통 이름 설정](../data-proxy/src/instrument-names.js)을 웹 빌드와 알림 Worker가 함께 사용합니다.
+표시할 이름은 다음 순서로 정합니다.
+
+1. 운영자가 `instrumentNameOverrides`에 지정한 이름
+2. `instrumentCatalog`의 기본 이름
+3. 시세 제공자의 종목명 또는 캐시된 조회 결과
+4. 원본 종목코드
+
+예를 들어 `instrumentNameOverrides` 안에 `'SPY': '미국 대형주',`를 추가하면 모든 사용자에게 해당 이름이 표시됩니다.
+이 설정은 공개되므로 개인 정보는 입력하지 마세요. 변경 후 웹을 다시 빌드하고 Pages와 Worker를 모두 배포합니다.
+새 종목은 사전에 등록하지 않아도 조회할 수 있습니다. 해외 종목명은 영어일 수 있습니다.
+전략 YAML, 주문 비중, 알림 상태와 저장된 지표 선택에는 원래 종목코드를 사용합니다.
+
 ## 구성과 역할
 
 | 구성 | 배포 대상 | 역할 |
@@ -11,6 +26,13 @@
 | `dist/web/` | Cloudflare Pages | 전략 검토용 정적 사이트와 공개 전략 YAML 제공 |
 | `data-proxy/` | Cloudflare Workers | 가격 조회와 인증된 알림 평가 API 제공 |
 | `MARKET_DATA` | Workers KV | 시장 데이터와 전략별 알림 상태 저장 |
+
+기존 5분 주기의 Cron은 구독 여부와 무관하게 미국 거래일 기준 BAA10Y 최신 상태를 확인합니다.
+이미 최신이거나 재시도 대기 중이면 외부 요청을 생략합니다. 직접 수집이 실패해도
+[Apps Script의 보조 수집](google-apps-script/README.md)이 검증된 관측값을 등록할 수 있습니다.
+BAA10Y 관측값은 다음 QQQ 거래일부터 적용합니다. FRED의 미발표 구간은 새 값으로 채우지 않습니다.
+국내 ETF의 기대 자료일은 `src/index.js`의 2026~2027년 휴장 일정에 따릅니다.
+연간·임시 휴장 공지에 맞춰 `krxClosures`와 Apps Script의 예외 설정을 확인합니다.
 
 Worker는 다음 엔드포인트를 제공합니다.
 

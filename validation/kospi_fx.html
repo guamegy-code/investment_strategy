@@ -1,0 +1,61 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>코스피와 K01의 수익률이 엇갈릴 때</title>
+<style>
+body{background:#f3f6fa;color:#182a40;font:15px/1.6 'Malgun Gothic',sans-serif;margin:0}
+main{max-width:1100px;margin:auto;padding:20px}section{background:white;border-radius:14px;padding:16px;margin:14px 0;overflow:auto}
+h1{font-size:clamp(22px,3vw,32px);margin:4px 0}small,p{color:#486077}b{color:#116c60}
+button,input{padding:7px 10px;border-radius:7px;background:white;border:1px solid #bfcddb;color:inherit;margin:3px;cursor:pointer}
+button:hover,button.on{background:#18375a;color:white}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:7px;border-bottom:1px solid #e0e8ef}th:first-child,td:first-child{text-align:left}
+th{font-size:13px;color:#607188}#plot{height:490px}#note{margin:10px 3px}
+</style>
+<script>__PLOTLY__</script>
+<main><small>전략 연구　/　2007.05.31 – 2026.12.24</small>
+<h1>코스피와 K01의 수익률이 엇갈릴 때</h1>
+<p>같은 코스피 매매 신호를 사용하고 방어 자산만 바꿨습니다. 주식 비중이 0%인 구간에서 환율의 영향을 가장 쉽게 볼 수 있습니다.</p>
+<section><div id="choices"></div>
+<label>시작 <input id="start" type="date"></label><label>종료 <input id="end" type="date"></label>
+<div id="note"></div><div id="plot"></div>
+<small>위 차트는 구간 시작값 100 기준입니다. 아래는 K01의 실제 모의 주식 비중입니다. 범례를 눌러 비교 대상을 선택하세요. 기간 버튼과 날짜 입력으로 표도 함께 바뀝니다.</small>
+<table><thead><tr><th>비교 대상</th><th>기간 수익률</th><th>연복리수익률</th><th>최대낙폭</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="extra"></p></section>
+<section><strong>해석할 때 주의할 점</strong>
+<p>완료된 234개월 중 코스피와 K01이 서로 다른 방향으로 각각 1% 넘게 움직인 달은 45개월입니다. BIL의 환율을 고정하면 4개월입니다. 소폭의 이자 수익도 포함해 부호만 비교하면 각각 73개월과 43개월입니다.</p>
+<p>운영 K01은 한국 거래일 이전 날짜의 BIL 수정종가와 원달러 환율을 곱합니다. ‘BIL 현지 날짜’는 환율의 날짜만 연구용 현지 거래일로 바꾼 민감도 비교입니다. ‘BIL 환율 고정’은 환율 변동을 제거한 가상 시나리오이며 환헤지 비용을 포함하지 않습니다.</p>
+<p>‘원화 단기금리’는 <a href="https://fred.stlouisfed.org/series/IR3TIB01KRM156N">OECD 한국 3개월 은행 간 금리</a>의 월별 값을 두 달 늦춰 연 365일 기준으로 일할 복리 적용한 연구용 지수입니다. 실제 예금이나 ETF의 수익률과 다릅니다. 모든 대안은 운영 K01과 동일한 시가 체결 및 양쪽 자산별 편도 비용 0.035%를 가정합니다. 거래일이 1년 미만인 구간은 연환산 수익률을 생략합니다.</p></section></main>
+<script>
+const d=__DATA__,names=__NAMES__,el=id=>document.getElementById(id),pct=v=>(v*100).toFixed(2)+'%';
+const periods=[
+['2023년 11월','2023-10-31','2023-11-30','주식 비중 0%. 달러 약세로 BIL의 원화 평가액이 줄었습니다.'],
+['2024년 12월','2024-11-29','2024-12-30','주식 비중 0%. 달러 강세로 K01이 상승했습니다.'],
+['2026년 8월','2026-07-31','2026-08-31','주식 비중 0%. 환율을 고정하면 K01 수익률이 양수로 바뀝니다.'],
+['2026년 9월','2026-08-31','2026-09-30','9월 28일에 주식 비중을 늘린 뒤 지수가 하락했습니다. 환율을 제거해도 손실이 남습니다.'],
+['2012년 이후','2012-01-03',d.date.at(-1),'지표연구의 기본 시작일을 적용했습니다.'],
+['전체 기간',d.date[0],d.date.at(-1),'2008년 금융위기를 포함합니다.']];
+function draw(note=''){
+ const i=d.date.findIndex(x=>x>=el('start').value),j=d.date.findLastIndex(x=>x<=el('end').value);
+ if(i<0||j<=i){el('note').textContent='거래일이 이틀 이상인 기간을 선택하세요.';el('rows').textContent='';el('extra').textContent='';Plotly.purge('plot');return;}
+ const x=d.date.slice(i,j+1),years=(Date.parse(x.at(-1))-Date.parse(x[0]))/86400000/365.25;
+ el('note').textContent=x[0]+' ~ '+x.at(-1)+'　'+note;
+ el('rows').textContent='';
+ const traces=Object.keys(names).map((k,n)=>{
+   let peak=0,dd=0;
+   const y=d[k].slice(i,j+1).map(v=>{peak=Math.max(peak,v);dd=Math.min(dd,v/peak-1);return v/d[k][i]*100;});
+   const ratio=d[k][j]/d[k][i];
+   const row=el('rows').insertRow();
+   for(const value of [names[k],pct(ratio-1),years>=1?pct(ratio**(1/years)-1):'—',pct(dd)])row.insertCell().textContent=value;
+   return {x,y,name:names[k],type:'scatter',mode:'lines',visible:['aligned','cash'].includes(k)?'legendonly':true,
+     line:{color:['#1e4c9a','#c65421','#8643ab','#8090a4','#948264','#05836e'][n],width:2,dash:k==='usd'?'dot':'solid'},hovertemplate:'%{y:.2f}<extra>%{fullData.name}</extra>'};
+ });
+ traces.push({x,y:d.stock.slice(i,j+1),name:'주식 비중',yaxis:'y2',fill:'tozeroy',mode:'lines',line:{color:'#597d99',width:1},hovertemplate:'%{y:.1%}<extra>주식 비중</extra>'});
+ Plotly.newPlot('plot',traces,{margin:{l:57,r:15,t:14,b:46},hovermode:'x unified',legend:{orientation:'h',y:1.02,yanchor:'bottom'},
+ xaxis:{type:'date',anchor:'y2'},yaxis:{domain:[.29,1],gridcolor:'#e4ebf2'},yaxis2:{domain:[0,.19],tickformat:'.0%',range:[0,1.04]}},{responsive:true,displayModeBar:false});
+ el('extra').textContent='적용 원달러 환율 변화 '+pct(d.fx[j]/d.fx[i]-1)+'　|　BIL 달러 수익률 '+pct(d.bill[j]/d.bill[i]-1);
+}
+for(const [label,start,end,note] of periods){
+ const button=document.createElement('button');button.textContent=label;el('choices').append(button);
+ button.onclick=()=>{document.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===button));el('start').value=start;el('end').value=end;draw(note);};
+}
+for(const field of document.querySelectorAll('input')){field.min=d.date[0];field.max=d.date.at(-1);field.onchange=()=>{document.querySelectorAll('button').forEach(b=>b.classList.remove('on'));draw();};}
+el('choices').firstChild.click();
+</script></html>

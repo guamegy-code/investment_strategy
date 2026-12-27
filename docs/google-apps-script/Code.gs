@@ -56,6 +56,26 @@ function previewFredRecovery() {
   }))));
 }
 
+function fetchBaaCsv_(now) {
+  try {
+    const source = UrlFetchApp.fetch('https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAA10Y', {muteHttpExceptions:true});
+    if (source.getResponseCode() !== 200) throw Error('FRED HTTP ' + source.getResponseCode());
+    const csv = source.getContentText().trim();
+    if (!/^observation_date,BAA10Y\r?\n/.test(csv)) throw Error('Invalid BAA10Y CSV');
+    return csv;
+  } catch (error) {
+    // ALFRED publishes a dated vintage of the same St. Louis Fed series.
+    const vintage = Utilities.formatDate(now, 'America/Chicago', 'yyyy-MM-dd');
+    const url = 'https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=BAA10Y&vintage_date=' + vintage;
+    const backup = UrlFetchApp.fetch(url, {muteHttpExceptions:true});
+    if (backup.getResponseCode() !== 200) throw Error(error.message + ', ALFRED HTTP ' + backup.getResponseCode());
+    const csv = backup.getContentText().trim();
+    const header = 'observation_date,BAA10Y_' + vintage.replace(/-/g,'');
+    if (csv.split(/\r?\n/,1)[0] !== header) throw Error('Invalid ALFRED BAA10Y vintage');
+    return 'observation_date,BAA10Y' + csv.slice(header.length);
+  }
+}
+
 function syncFredBaa10y() {
   const settings = PropertiesService.getScriptProperties();
   const day = kstDateKey_(new Date());
@@ -63,10 +83,7 @@ function syncFredBaa10y() {
   try {
     const url = requiredProperty_(settings, 'EVALUATION_API_URL').replace(/\/notification-evaluations$/, '/notification-fred');
     if (!url.endsWith('/notification-fred')) throw Error('Invalid evaluation URL');
-    const source = UrlFetchApp.fetch('https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAA10Y', {muteHttpExceptions:true});
-    if (source.getResponseCode() !== 200) throw Error('FRED HTTP ' + source.getResponseCode());
-    const csv = source.getContentText().trim();
-    if (!/^observation_date,BAA10Y\r?\n/.test(csv)) throw Error('Invalid BAA10Y CSV');
+    const csv = fetchBaaCsv_(new Date());
     const reply = UrlFetchApp.fetch(url, {
       method:'post', contentType:'text/csv', muteHttpExceptions:true, followRedirects:false,
       headers:{Authorization:'Bearer ' + requiredProperty_(settings, 'EVALUATION_API_KEY')}, payload:csv
@@ -86,6 +103,8 @@ function runNotificationCheck() {
   if (!lock.tryLock(1000)) { Logger.log('SKIPPED_LOCKED'); return; }
   try {
     const now = new Date();
+    // Keep the US series current even on a KRX holiday or an empty subscription list.
+    if (withinNotificationWindow_(now) || withinRecoveryWindow_(now)) syncFredBaa10y();
     const subscriptions = enabledSubscriptions_();
     if (!subscriptions.length) {
       pauseRecovery_();
@@ -100,7 +119,6 @@ function runNotificationCheck() {
       logRun_(0, 0, 'SKIPPED_KRX_CLOSED', '한국거래소 휴장일이므로 시장 평가를 다음 거래일로 미룹니다.');
       return;
     }
-    syncFredBaa10y();
     const evaluations = requestEvaluations_(subscriptions);
     const pendingAlerts = [];
     const decisions = [];
@@ -383,7 +401,7 @@ function isKoreanPublicHoliday_(dateOrKey) {
   const key = typeof dateOrKey === 'string' ? dateOrKey : kstDateKey_(dateOrKey);
   if (Object.prototype.hasOwnProperty.call(koreanHolidayCache_, key)) return koreanHolidayCache_[key];
   const scriptCache = CacheService.getScriptCache();
-  const cacheKey = `korean-public-holiday:${key}`;
+  const cacheKey = `korean-public-holiday-v2:${key}`;
   const cached = scriptCache.get(cacheKey);
   if (cached !== null) {
     koreanHolidayCache_[key] = cached === '1';
@@ -391,7 +409,13 @@ function isKoreanPublicHoliday_(dateOrKey) {
   }
   const start = new Date(`${key}T00:00:00+09:00`);
   const end = new Date(`${addKstDays_(key, 1)}T00:00:00+09:00`);
-  const holiday = ensureKoreanHolidayCalendar_().getEvents(start, end).length > 0;
+  // Google also lists observances such as Christmas Eve. Only exchange holidays
+  // count. KRX_CLOSED_DATES remains authoritative for exceptional closures.
+  const holiday = ensureKoreanHolidayCalendar_().getEvents(start, end).some(event => {
+    const title = event.getTitle().replace(/\s+/g, '');
+    if (/이브|전야|크리스마스전날|ChristmasEve|NewYear.sEve/i.test(title)) return false;
+    return /공휴일|대체휴일|선거일|신정|새해첫날|설날|설연휴|삼일절|3[.·]1절|노동절|근로자의날|어린이날|부처님오신날|석가탄신일|현충일|제헌절|광복절|추석|개천절|한글날|크리스마스|성탄절|기독탄신일|NewYear.sDay|LunarNewYear|Seollal|IndependenceMovementDay|LaborDay|Children.sDay|Buddha.sBirthday|MemorialDay|ConstitutionDay|LiberationDay|Chuseok|NationalFoundationDay|HangulDay|ChristmasDay|PublicHoliday|ElectionDay/i.test(title);
+  });
   scriptCache.put(cacheKey, holiday ? '1' : '0', 21600);
   koreanHolidayCache_[key] = holiday;
   return holiday;
@@ -676,7 +700,7 @@ function messageFor_(event) {
   const type = event.type || 'REBALANCE';
   const summaryTitles = {daily: '[일간 시장 브리핑]', weekly: '[주간 시장 브리핑]', monthly: '[월간 시장 브리핑]'};
   const titles = {REBALANCE: '[리밸런싱 예정]', PREALERT: '[사전주의 · 매매 없음]', RESOLVED: '[주의 해제 · 매매 없음]', UPDATE: '[상태 변경 · 매매 없음]', SUMMARY: summaryTitles[event.summary_schedule] || summaryTitles.weekly};
-  const marketDateLabel = event.mapped_products ? '미국 신호 기준일' : '시장 기준일';
+  const marketDateLabel = event.signal_market === 'KRX' ? '한국 신호 기준일' : event.mapped_products ? '미국 신호 기준일' : '시장 기준일';
   const lines = [titles[type] || '[투자 전략 알림]', '', `[[B]]${event.strategy_name}[[/B]]`, `${marketDateLabel}: ${event.market_data_at}`];
   if (event.schedule_disabled) lines.push('정기 브리핑: none 설정 — 테스트로만 전송');
   const states = formatConfiguredStates_(event); if (states) lines.push('', '[[B]]📌 시장 상태[[/B]]', states);
@@ -687,7 +711,9 @@ function messageFor_(event) {
   lines.push(`• 목표 괴리: [[C]]${(Number(event.target_deviation || 0) * 100).toFixed(1)}%p[[/C]]`);
   const allocationStatus = type === 'REBALANCE' ? (event.target_changed ? '목표 변경' : '리밸런싱 예정') : '매매 없음';
   lines.push('', `[[B]]📦 포트폴리오 비중 (${allocationStatus})[[/B]]`, formatAllocationTable_(event));
-  if (type === 'REBALANCE' && event.mapped_products) {
+  if (type === 'REBALANCE' && event.signal_market === 'KRX') {
+    lines.push('[[B]]실행 예정[[/B]]: 신호 기준일 다음 한국 거래일 시가');
+  } else if (type === 'REBALANCE' && event.mapped_products) {
     lines.push(`[[B]]한국 실행 예정일[[/B]]: ${event.execution_market_date || kstDateKey_()}`);
     lines.push(`[[B]]실행 예정[[/B]]: 한국장 시가부터 ${event.execution_days || 1}일`);
   } else if (type === 'REBALANCE') {

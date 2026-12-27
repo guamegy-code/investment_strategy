@@ -1,0 +1,14 @@
+strategy:
+  id: k01p-kospi-kodex
+  name: "K01P · KOSPI 추세 방어 [KODEX 코스피·머니마켓]"
+  version: 1
+  dsl_version: 1
+  enabled: true
+
+# K104 연구 상품형. 국내 상품만 거래하며 K01과 같은 신호를 사용한다.
+source: k01-kospi-trend
+products:
+  ^KS11:
+    226490.KS: 100%
+  KRW_CASH:
+    488770.KS: 100%

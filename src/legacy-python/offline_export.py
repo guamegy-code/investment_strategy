@@ -271,7 +271,7 @@ def build_bundle(
 ) -> dict[str, object]:
     strategies = []
     definition_paths: dict[str, Path] = {}
-    for path in sorted((*strategy_dir.glob("*.yaml"), *strategy_dir.glob("*.yml"))):
+    for path in _strategy_files(strategy_dir):
         definition = load_strategy_yaml(path)
         definition["_yaml_file"] = path.name
         strategies.append(definition)
@@ -327,7 +327,7 @@ def export_html(
         Path(plotly.__file__).parent / "package_data" / "plotly.min.js"
     ).read_text(encoding="utf-8")
     template = (WEB_SOURCE_DIR / "index.html").read_text(encoding="utf-8")
-    runtime = (WEB_SOURCE_DIR / "app.js").read_text(encoding="utf-8")
+    runtime = _shared_scripts() + (WEB_SOURCE_DIR / "app.js").read_text(encoding="utf-8")
     shared_ui = (assets_dir / "research_shared_ui.js").read_text(encoding="utf-8")
     document = (
         template.replace("__BUNDLE__", bundle)
@@ -344,6 +344,25 @@ def export_html(
     if external_market_data:
         market_data_path.write_bytes(_compressed_market_data(data_dir))
     return output
+
+
+def _shared_scripts() -> str:
+    directory = PROJECT_ROOT / "data-proxy" / "src"
+    return "".join(
+        (directory / filename).read_text(encoding="utf-8").replace("export function ", "function ") + "\n"
+        for filename in ("instrument-names.js", "kospi.js")
+    )
+
+
+def _strategy_files(directory: Path) -> list[Path]:
+    """Keep each product immediately after its numbered source on every OS."""
+    def order(path: Path):
+        match = re.match(r"^(K?)(\d+)(P?)_", path.name, re.IGNORECASE)
+        if match:
+            return (int(bool(match[1])), int(match[2]), bool(match[3]), path.name.casefold())
+        return (2, 0, False, path.name.casefold())
+
+    return sorted((*directory.glob("*.yaml"), *directory.glob("*.yml")), key=order)
 
 
 def export_static_site(
@@ -374,7 +393,7 @@ def export_static_site(
 
     manifest = []
     definitions_by_id = {}
-    for path in sorted((*strategy_dir.glob("*.yaml"), *strategy_dir.glob("*.yml"))):
+    for path in _strategy_files(strategy_dir):
         definition = load_strategy_yaml(path)
         metadata = definition.get("strategy") or {}
         strategy_id = str(metadata.get("id") or "")
@@ -479,7 +498,7 @@ def export_static_site(
         "plotly", ".min.js",
         (source_assets_dir / "vendor" / "plotly-finance.min.js").read_bytes(),
     )
-    runtime_bytes = (WEB_SOURCE_DIR / "app.js").read_bytes()
+    runtime_bytes = _shared_scripts().encode("utf-8") + (WEB_SOURCE_DIR / "app.js").read_bytes()
     shared_ui_bytes = (source_assets_dir / "research_shared_ui.js").read_bytes()
     shared_ui_name = write_hashed_asset("shared-ui", ".js", shared_ui_bytes)
     runtime_name = write_hashed_asset("app", ".js", runtime_bytes)

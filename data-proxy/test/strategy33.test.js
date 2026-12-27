@@ -55,3 +55,35 @@ test('31 and 31P retain the original allocation and separate source identity', (
   assert.equal(mapped.source, retirement.strategy.id);
   assert.notEqual(mapped.source, originalMapped.source);
 });
+
+for (const [number, name, cap, cash] of [
+  [35, 'qqq_relative_defense', .6, .4],
+  [36, 'band_7030_tdf_relative_defense', .4, .3],
+]) {
+  const source = load(number+'_'+name+'.yaml');
+  const product = load(number+'P_'+name+'_kodex_koact.yaml');
+  test(number+' caps relative weakness without credit stress, then requires two recovery days', () => {
+    const prices = data();
+    for (const row of prices.QQQ) row.VALUATION_SCORE = 60;
+    const at = end => Object.fromEntries(Object.entries(prices).map(([k,v]) => [k,v.slice(0,end)]));
+    const seed = strategySnapshot([source], source, at(-3));
+    Object.assign(prices.QQQ.at(-3), {Close:90, ROC20:-8, ROC5:-6});
+    const entry = strategySnapshot([source], source, at(-2));
+    assert.equal(entry.runtime.state.credit_guard, 'FALSE');
+    assert.equal(entry.runtime.state.relative_defense, 'TRUE');
+    assert.equal(entry.notification_context.target_weights.QQQ, cap);
+    const inc = runStrategyIncremental([source], source, at(-2), seed).snapshot;
+    assert.deepEqual(inc.runtime.state, entry.runtime.state);
+    assert.equal(strategySnapshot([source], source, at(-1)).runtime.state.relative_defense, 'TRUE');
+    const full = strategySnapshot([source], source, prices);
+    assert.equal(full.runtime.state.relative_defense, 'FALSE');
+    assert.equal(full.notification_context.target_weights.QQQ, number === 35 ? 1 : .7);
+    assert.equal(product.source, source.strategy.id);
+    const mapped = strategySnapshot([source,product], product, at(-2));
+    const target = mapped.notification_context.target_weights;
+    assert.equal(target['379810.KS'], cap/2);
+    assert.equal(target['0015B0.KS'], cap/2);
+    assert.equal(target['488770.KS'], cash);
+    if (number === 36) assert.equal(target['434060.KS'], .3);
+  });
+}

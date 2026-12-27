@@ -213,7 +213,7 @@ function browserNotificationEvents(history){
       }else if(!configured&&change.name!=='defense_mode'&&!(['trend_mode','market_mode'].includes(change.name)&&[change.previous,change.current].some(value=>['BEAR','RECOVERY'].includes(String(value)))))continue;
       const valueLabel=value=>configured?.values?.[value]??configured?.values?.[String(value)]??value;
       const transition=`${configured?.label||change.name}: ${valueLabel(change.previous)} → ${valueLabel(change.current)}`;
-      const formatWeights=weights=>Object.entries(weights||{}).map(([ticker,weight])=>`${ticker} ${(Number(weight)*100).toFixed(1)}%`).join(' / ');
+      const formatWeights=weights=>Object.entries(weights||{}).map(([ticker,weight])=>`${tooltipEscape(indicatorDisplayTicker(ticker))} ${(Number(weight)*100).toFixed(1)}%`).join(' / ');
       const targetChange=context.target_changed&&context.rebalance_required&&Object.keys(context.previous_target_weights||{}).length
         ? `<br>목표 비중<br>${formatWeights(context.previous_target_weights)}<br>→ ${formatWeights(context.target_weights)}<br>현재 비중<br>${formatWeights(context.current_weights)}<br>실행 예정: 다음 거래일 시가부터 ${context.execution_days||1}일`
         : '';
@@ -296,8 +296,8 @@ var indicatorSelection=new Set();
 var indicatorCustomTickers=new Set();
 var indicatorTickerLabels={};
 async function renderIndicators(){try{const data=await loadData(),type=$('indicator-type').value,start=$('indicator-start-date').value,end=$('indicator-end-date').value,pairs=[...indicatorSelection].map(key=>key.split('|')).filter(([,field])=>indicatorFields(type).includes(field)),palette=['#206bc4','#2fb344','#f59f00','#ae3ec9','#d63939','#17a2b8'],traces=[];for(const [index,[ticker,name]] of pairs.entries()){const rows=(data[ticker]||[]).filter(row=>(!start||row.Date>=start)&&(!end||row.Date<=end)),values=rows.map(row=>Number(row[name]??row[name.toLowerCase()]));traces.push({x:rows.map(row=>row.Date),y:values,name:`${ticker} · ${name}`,line:{width:.9},hoverinfo:'none'});}const layout=chartLayout(`지표 연구 · ${type}`,{slider:true,selector:true,detail:true});if(type==='price'){layout.yaxis.tickformat=undefined;layout.yaxis.title={text:'기준=100'};const selectedStrategy=$('indicator-strategy').value,cached=await loadPrecomputedResults(),history=(cached[selectedStrategy]||[]).filter(row=>(!start||row.date>=start)&&(!end||row.date<=end));if(history.length){const base=history[0].value,weightText=row=>Object.entries(row.weights||{}).filter(([,weight])=>weight>0.001).map(([ticker,weight])=>`${ticker} ${(weight*100).toFixed(1)}%`).join('<br>');traces.push({x:history.map(row=>row.date),y:history.map(row=>row.value/base-1),name:'전략 누적 수익률',yaxis:'y2',line:{color:'#182433',width:1},customdata:history.map(weightText),hoverinfo:'none'});const assets=Object.keys(history[0].weights||{}),events=history.filter((row,index)=>index>0&&assets.some(asset=>Math.abs((row.weights[asset]||0)-(history[index-1].weights[asset]||0))>=0.02));if(events.length&&[...$('indicator-overlays').querySelectorAll('input:checked')].some(input=>input.value==='rebalances'))traces.push({x:events.map(row=>row.date),y:events.map(row=>row.value/base-1),name:'리밸런싱',yaxis:'y2',mode:'markers',marker:{symbol:'diamond',size:8,color:'#d63939'},customdata:events.map(weightText),hoverinfo:'skip'});layout.yaxis2={title:'전략 수익률',overlaying:'y',side:'right',tickformat:'.0%',showgrid:false};}}Plotly.react('indicator-plot',traces,layout,{responsive:true,displaylogo:false});bindChartTooltip('indicator-plot','indicator');}catch(error){$('status').textContent=`오류: ${error.message}`;}}
-async function setupDashboard(){const enabled=definitions.filter(def=>def.strategy.enabled!==false);$('strategy-count').textContent=`${enabled.length}개 전략`;$('strategy-list').innerHTML=enabled.map(def=>`<label><input type="checkbox" value="${def.strategy.id}" checked>${def.strategy.name}</label>`).join('');const data=await loadData(),cached=await loadPrecomputedResults(),dates=Object.values(cached).flatMap(history=>history.map(row=>row.date));$('start-date').value=dates.length?dates.sort()[0]:Object.values(data)[0][0].Date;$('end-date').value=dates.length?dates.sort().at(-1):Object.values(data)[0].at(-1).Date;$('indicator-ticker').innerHTML=Object.keys(data).map(ticker=>`<option>${ticker}</option>`).join('');if(data.QQQ)$('indicator-ticker').value='QQQ';$('detail-strategy').onchange=renderDetail;$('start-date').onchange=renderAnalysis;$('end-date').onchange=renderAnalysis;$('analysis-tab').onclick=()=>{$('analysis-view').classList.remove('offline-hidden');$('indicators-view').classList.add('offline-hidden');$('analysis-tab').classList.add('active');$('indicators-tab').classList.remove('active');};$('indicators-tab').onclick=()=>{$('analysis-view').classList.add('offline-hidden');$('indicators-view').classList.remove('offline-hidden');$('analysis-tab').classList.remove('active');$('indicators-tab').classList.add('active');renderIndicators();};$('import').onchange=async event=>{try{const def=parseYaml(await event.target.files[0].text());definitions=definitions.filter(item=>item.strategy.id!==def.strategy.id);definitions.push(def);await setupDashboard();$('status').textContent='YAML 전략을 불러왔습니다. 목록에서 선택하면 자동으로 준비됩니다.';}catch(error){$('status').textContent=`YAML 오류: ${error.message}`;}};runDashboard();}
-function setupIndicatorControls(){const tickers=$('indicator-ticker'),type=$('indicator-type'),strategy=$('indicator-strategy'),fields=$('indicator-fields'),matrix=$('indicator-matrix'),tabs=$('indicator-panel-tabs'),summary=$('indicator-selection-summary'),data=marketData,labels={price:'가격 · 추세',oscillator:'오실레이터',risk:'리스크',Close:'종가',EMA20:'EMA 20',EMA55:'EMA 55',EMA200:'EMA 200',MA20:'이동평균 20',MA55:'이동평균 55',RSI14:'RSI 14',MACD:'MACD',MACD_SIGNAL:'MACD 신호',DRAWDOWN120:'120일 낙폭',VOL60:'60일 변동성',ATR60:'ATR 60'},escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));tickers.innerHTML=Object.keys(data).map(ticker=>`<option value="${ticker}">${ticker}</option>`).join('');fields.innerHTML=['Close','EMA20','EMA55'].map(field=>`<option value="${field}" selected>${field}</option>`).join('');if(!indicatorSelection.size)for(const field of ['Close','EMA20','EMA55'])indicatorSelection.add(`QQQ|${field}`);const enabled=definitions.filter(def=>def.strategy.enabled!==false);strategy.innerHTML='<option value="">전략 표시 안 함</option>'+enabled.map(def=>`<option value="${escapeHtml(def.strategy.id)}">${escapeHtml(def.strategy.name)}</option>`).join('');if(enabled.length)strategy.value=enabled[0].strategy.id;const dates=Object.values(data).flat().map(row=>row.Date).sort();$('indicator-start-date').value=dates[0]||'';$('indicator-end-date').value=dates.at(-1)||'';const refreshSummary=()=>{const pairs=[...indicatorSelection];summary.innerHTML=pairs.length?pairs.map(key=>{const [ticker,field]=key.split('|');return `<span class="research-indicator-selection-badge">${ticker} · ${labels[field]||field}</span>`;}).join(''):'<span class="research-indicator-selection-empty">선택된 조합 없음</span>';};const drawMatrix=()=>{const panel=type.value,available=Object.keys(data),rows=indicatorFields(panel);tabs.innerHTML=['price','oscillator','risk'].map(value=>`<button type="button" class="btn btn-sm ${value===panel?'btn-primary':'btn-ghost-secondary'}" data-panel="${value}">${labels[value]}</button>`).join('');matrix.innerHTML=`<div class="research-indicator-matrix-scroll"><div class="research-indicator-matrix-table" style="--indicator-ticker-count:${available.length}"><div class="research-indicator-matrix-header"><div class="research-indicator-matrix-corner">지표 / 종목</div>${available.map(ticker=>`<button type="button" class="research-indicator-column-toggle" data-ticker="${ticker}">${ticker}</button>`).join('')}</div>${rows.map(field=>`<div class="research-indicator-matrix-row"><button type="button" class="research-indicator-row-toggle" data-field="${field}">${labels[field]||field}</button>${available.map(ticker=>`<label><input class="indicator-matrix-cell" type="checkbox" value="${ticker}|${field}" ${indicatorSelection.has(`${ticker}|${field}`)?'checked':''}></label>`).join('')}</div>`).join('')}</div></div>`;tabs.querySelectorAll('button').forEach(button=>button.onclick=()=>{type.value=button.dataset.panel;drawMatrix();renderIndicators();});matrix.querySelectorAll('.indicator-matrix-cell').forEach(input=>input.onchange=()=>{input.checked?indicatorSelection.add(input.value):indicatorSelection.delete(input.value);refreshSummary();renderIndicators();});matrix.querySelectorAll('.research-indicator-column-toggle').forEach(button=>button.onclick=()=>{const cells=[...matrix.querySelectorAll(`.indicator-matrix-cell[value^="${button.dataset.ticker}|"]`)],checked=cells.some(input=>input.checked);cells.forEach(input=>{input.checked=!checked;input.checked?indicatorSelection.add(input.value):indicatorSelection.delete(input.value);});refreshSummary();renderIndicators();});matrix.querySelectorAll('.research-indicator-row-toggle').forEach(button=>button.onclick=()=>{const cells=[...matrix.querySelectorAll(`.indicator-matrix-cell[value$="|${button.dataset.field}"]`)],checked=cells.some(input=>input.checked);cells.forEach(input=>{input.checked=!checked;input.checked?indicatorSelection.add(input.value):indicatorSelection.delete(input.value);});refreshSummary();renderIndicators();});};strategy.onchange=renderIndicators;$('indicator-start-date').onchange=renderIndicators;$('indicator-end-date').onchange=renderIndicators;$('indicator-overlays').onchange=renderIndicators;refreshSummary();drawMatrix();}
+async function setupDashboard(){const enabled=definitions.filter(def=>def.strategy.enabled!==false);$('strategy-count').textContent=`${enabled.length}개 전략`;$('strategy-list').innerHTML=enabled.map(def=>`<label><input type="checkbox" value="${def.strategy.id}" checked>${def.strategy.name}</label>`).join('');const data=await loadData(),cached=await loadPrecomputedResults(),dates=Object.values(cached).flatMap(history=>history.map(row=>row.date));$('start-date').value=dates.length?dates.sort()[0]:Object.values(data)[0][0].Date;$('end-date').value=dates.length?dates.sort().at(-1):Object.values(data)[0].at(-1).Date;$('indicator-ticker').innerHTML=Object.keys(data).map(ticker=>`<option>${tooltipEscape(indicatorDisplayTicker(ticker))}</option>`).join('');if(data.QQQ)$('indicator-ticker').value='QQQ';$('detail-strategy').onchange=renderDetail;$('start-date').onchange=renderAnalysis;$('end-date').onchange=renderAnalysis;$('analysis-tab').onclick=()=>{$('analysis-view').classList.remove('offline-hidden');$('indicators-view').classList.add('offline-hidden');$('analysis-tab').classList.add('active');$('indicators-tab').classList.remove('active');};$('indicators-tab').onclick=()=>{$('analysis-view').classList.add('offline-hidden');$('indicators-view').classList.remove('offline-hidden');$('analysis-tab').classList.remove('active');$('indicators-tab').classList.add('active');renderIndicators();};$('import').onchange=async event=>{try{const def=parseYaml(await event.target.files[0].text());definitions=definitions.filter(item=>item.strategy.id!==def.strategy.id);definitions.push(def);await setupDashboard();$('status').textContent='YAML 전략을 불러왔습니다. 목록에서 선택하면 자동으로 준비됩니다.';}catch(error){$('status').textContent=`YAML 오류: ${error.message}`;}};runDashboard();}
+function setupIndicatorControls(){const tickers=$('indicator-ticker'),type=$('indicator-type'),strategy=$('indicator-strategy'),fields=$('indicator-fields'),matrix=$('indicator-matrix'),tabs=$('indicator-panel-tabs'),summary=$('indicator-selection-summary'),data=marketData,labels={price:'가격 · 추세',oscillator:'오실레이터',risk:'리스크',Close:'종가',EMA20:'EMA 20',EMA55:'EMA 55',EMA200:'EMA 200',MA20:'이동평균 20',MA55:'이동평균 55',RSI14:'RSI 14',MACD:'MACD',MACD_SIGNAL:'MACD 신호',DRAWDOWN120:'120일 낙폭',VOL60:'60일 변동성',ATR60:'ATR 60'},escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));tickers.innerHTML=Object.keys(data).map(ticker=>`<option value="${ticker}">${tooltipEscape(indicatorDisplayTicker(ticker))}</option>`).join('');fields.innerHTML=['Close','EMA20','EMA55'].map(field=>`<option value="${field}" selected>${field}</option>`).join('');if(!indicatorSelection.size)for(const field of ['Close','EMA20','EMA55'])indicatorSelection.add(`QQQ|${field}`);const enabled=definitions.filter(def=>def.strategy.enabled!==false);strategy.innerHTML='<option value="">전략 표시 안 함</option>'+enabled.map(def=>`<option value="${escapeHtml(def.strategy.id)}">${escapeHtml(def.strategy.name)}</option>`).join('');if(enabled.length)strategy.value=enabled[0].strategy.id;const dates=Object.values(data).flat().map(row=>row.Date).sort();$('indicator-start-date').value=dates[0]||'';$('indicator-end-date').value=dates.at(-1)||'';const refreshSummary=()=>{const pairs=[...indicatorSelection];summary.innerHTML=pairs.length?pairs.map(key=>{const [ticker,field]=key.split('|');return `<span class="research-indicator-selection-badge">${tooltipEscape(indicatorDisplayTicker(ticker))} · ${labels[field]||field}</span>`;}).join(''):'<span class="research-indicator-selection-empty">선택된 조합 없음</span>';};const drawMatrix=()=>{const panel=type.value,available=Object.keys(data),rows=indicatorFields(panel);tabs.innerHTML=['price','oscillator','risk'].map(value=>`<button type="button" class="btn btn-sm ${value===panel?'btn-primary':'btn-ghost-secondary'}" data-panel="${value}">${labels[value]}</button>`).join('');matrix.innerHTML=`<div class="research-indicator-matrix-scroll"><div class="research-indicator-matrix-table" style="--indicator-ticker-count:${available.length}"><div class="research-indicator-matrix-header"><div class="research-indicator-matrix-corner">지표 / 종목</div>${available.map(ticker=>`<button type="button" class="research-indicator-column-toggle" data-ticker="${ticker}">${tooltipEscape(indicatorDisplayTicker(ticker))}</button>`).join('')}</div>${rows.map(field=>`<div class="research-indicator-matrix-row"><button type="button" class="research-indicator-row-toggle" data-field="${field}">${labels[field]||field}</button>${available.map(ticker=>`<label><input class="indicator-matrix-cell" type="checkbox" value="${ticker}|${field}" ${indicatorSelection.has(`${ticker}|${field}`)?'checked':''}></label>`).join('')}</div>`).join('')}</div></div>`;tabs.querySelectorAll('button').forEach(button=>button.onclick=()=>{type.value=button.dataset.panel;drawMatrix();renderIndicators();});matrix.querySelectorAll('.indicator-matrix-cell').forEach(input=>input.onchange=()=>{input.checked?indicatorSelection.add(input.value):indicatorSelection.delete(input.value);refreshSummary();renderIndicators();});matrix.querySelectorAll('.research-indicator-column-toggle').forEach(button=>button.onclick=()=>{const cells=[...matrix.querySelectorAll(`.indicator-matrix-cell[value^="${button.dataset.ticker}|"]`)],checked=cells.some(input=>input.checked);cells.forEach(input=>{input.checked=!checked;input.checked?indicatorSelection.add(input.value):indicatorSelection.delete(input.value);});refreshSummary();renderIndicators();});matrix.querySelectorAll('.research-indicator-row-toggle').forEach(button=>button.onclick=()=>{const cells=[...matrix.querySelectorAll(`.indicator-matrix-cell[value$="|${button.dataset.field}"]`)],checked=cells.some(input=>input.checked);cells.forEach(input=>{input.checked=!checked;input.checked?indicatorSelection.add(input.value):indicatorSelection.delete(input.value);});refreshSummary();renderIndicators();});};strategy.onchange=renderIndicators;$('indicator-start-date').onchange=renderIndicators;$('indicator-end-date').onchange=renderIndicators;$('indicator-overlays').onchange=renderIndicators;refreshSummary();drawMatrix();}
 const baseSetupDashboard=setupDashboard;
 setupDashboard=async()=>{await baseSetupDashboard();setupIndicatorControls();};
 function localizeIndicatorView(){const cards=document.querySelectorAll('#indicators-view .research-card'),labels=document.querySelectorAll('#indicators-view .form-label');cards[0]?.querySelector('.card-title')&&(cards[0].querySelector('.card-title').textContent='지표 연구');cards[0]?.querySelector('.research-card-description')&&(cards[0].querySelector('.research-card-description').textContent='종목과 지표를 조합해 시장 구간을 분석합니다.');cards[1]?.querySelector('.card-title')&&(cards[1].querySelector('.card-title').textContent='표시 지표');cards[1]?.querySelector('.research-card-description')&&(cards[1].querySelector('.research-card-description').textContent='선택된 종목과 지표 조합');if(labels[0])labels[0].textContent='분석 기간';if(labels[1])labels[1].textContent='전략 표시';const editor=$('indicator-editor');editor?.querySelector('summary span:nth-child(2)')&&(editor.querySelector('summary span:nth-child(2)').textContent='종목 · 지표 편집');const events=$('indicator-overlays');if(events){const eventLabels=events.querySelectorAll('label');if(eventLabels[0])eventLabels[0].lastChild.textContent='상태 구간';if(eventLabels[1])eventLabels[1].lastChild.textContent='리밸런싱';if(eventLabels[2])eventLabels[2].lastChild.textContent='기타 알림';}}
@@ -469,7 +469,10 @@ function migrateStrategyDefinition(definition){
 function loadUiState(){try{const state=JSON.parse(localStorage.getItem(uiStateKey)||'{}')||{};for(const key of ['strategyIds','knownStrategyIds','indicatorSelection'])if(Array.isArray(state[key]))state[key]=state[key].map(migrateStrategyId);for(const key of ['detailStrategy','indicatorStrategy'])if(state[key])state[key]=migrateStrategyId(state[key]);return state;}catch{return {};}}
 function saveUiState(activeView){try{activeView=typeof activeView==='string'?activeView:null;const previous=loadUiState(),strategyInputs=[...$('strategy-list').querySelectorAll('input[type="checkbox"]')],state={...previous,strategyIds:strategyInputs.length?strategyInputs.filter(input=>input.checked).map(input=>input.value):previous.strategyIds,knownStrategyIds:definitions.filter(def=>def.strategy.enabled!==false).map(def=>def.strategy.id),analysisStart:$('start-date').value||previous.analysisStart,analysisEnd:$('end-date').value||previous.analysisEnd,detailStrategy:$('detail-strategy').value||previous.detailStrategy,detailRemoveFx:Boolean($('detail-remove-fx')?.checked),indicatorSelection:[...indicatorSelection],indicatorCustomTickers:[...indicatorCustomTickers],indicatorTickerLabels:{...indicatorTickerLabels},indicatorType:indicatorControlsInitialized?$('indicator-type').value:previous.indicatorType,indicatorStrategy:indicatorControlsInitialized?$('indicator-strategy').value:previous.indicatorStrategy,indicatorStart:$('indicator-start-date')?.value||previous.indicatorStart,indicatorEnd:$('indicator-end-date')?.value||previous.indicatorEnd,indicatorOverlays:[...($('indicator-overlays')?.querySelectorAll('input:checked')||[])].map(input=>input.value),indicatorCandles:[...($('indicator-candles')?.querySelectorAll('input:checked')||[])].map(input=>input.value).filter(Boolean),indicatorRemoveFx:Boolean($('indicator-remove-fx')?.checked),indicatorHiddenTraceNames:[...indicatorHiddenTraceNames].filter(name=>name!=='알림'),activeView:activeView||($('indicators-view').classList.contains('offline-hidden')?'analysis':'indicators')};localStorage.setItem(uiStateKey,JSON.stringify(state));}catch{}}
 const savedUiState=loadUiState();
-let indicatorHiddenTraceNames=new Set((Array.isArray(savedUiState.indicatorHiddenTraceNames)?savedUiState.indicatorHiddenTraceNames:[]).filter(name=>name!=='알림'));
+if(savedUiState.indicatorTickerLabels)indicatorTickerLabels={...savedUiState.indicatorTickerLabels};
+let indicatorHiddenTraceNames=new Set((Array.isArray(savedUiState.indicatorHiddenTraceNames)?savedUiState.indicatorHiddenTraceNames:[])
+  .filter(name=>typeof name==='string'&&name!=='알림')
+  .map(name=>name.replace(/^[A-Z0-9_.^=:-]+(?= \u00b7 |$)/,indicatorDisplayTicker)));
 function applyImmediateUiState(state){
   const indicators=state.activeView==='indicators';
   $('analysis-view').classList.toggle('offline-hidden',indicators);
@@ -491,7 +494,6 @@ function applyImmediateUiState(state){
 applyImmediateUiState(savedUiState);
 if(Array.isArray(savedUiState.indicatorSelection))indicatorSelection=new Set(savedUiState.indicatorSelection);
 if(Array.isArray(savedUiState.indicatorCustomTickers))indicatorCustomTickers=new Set(savedUiState.indicatorCustomTickers);
-if(savedUiState.indicatorTickerLabels&&typeof savedUiState.indicatorTickerLabels==='object')indicatorTickerLabels={...savedUiState.indicatorTickerLabels};
 if(Array.isArray(savedUiState.importedDefinitions)){const importedDefinitions=savedUiState.importedDefinitions.map(migrateStrategyDefinition),importedIds=new Set(importedDefinitions.map(def=>def?.strategy?.id).filter(Boolean));definitions=[...definitions.filter(def=>!importedIds.has(def.strategy.id)),...importedDefinitions];}
 setupDashboard=async function(){
   const inputs=[...$('strategy-list').querySelectorAll('input[type="checkbox"]')],currentState=loadUiState(),hasSavedStrategyIds=Array.isArray(currentState.strategyIds);
@@ -519,9 +521,8 @@ const statefulIndicatorControls=setupIndicatorControls;
 setupIndicatorControls=function(){const state=loadUiState(),type=$('indicator-type');if(state.indicatorType&&[...type.options].some(option=>option.value===state.indicatorType))type.value=state.indicatorType;statefulIndicatorControls();const strategy=$('indicator-strategy');if(Object.hasOwn(state,'indicatorStrategy')&&[...strategy.options].some(option=>option.value===state.indicatorStrategy))strategy.value=state.indicatorStrategy;if(state.indicatorStart)$('indicator-start-date').value=state.indicatorStart;if(state.indicatorEnd)$('indicator-end-date').value=state.indicatorEnd;if(Array.isArray(state.indicatorOverlays))for(const input of $('indicator-overlays').querySelectorAll('input'))input.checked=state.indicatorOverlays.includes(input.value);strategy.onchange=async()=>{saveUiState();await renderIndicators();};for(const input of [$('indicator-start-date'),$('indicator-end-date'),$('indicator-overlays')])input.addEventListener('change',saveUiState,true);$('indicator-panel-tabs').addEventListener('click',()=>setTimeout(saveUiState));$('indicator-matrix').addEventListener('change',()=>setTimeout(saveUiState));};
 const viewRestoringDashboardSetup=setupDashboard;
 setupDashboard=async function(){const restoreIndicators=loadUiState().activeView==='indicators';if(restoreIndicators){$('analysis-view').classList.add('offline-hidden');$('indicators-view').classList.remove('offline-hidden');$('analysis-tab').classList.remove('active');$('indicators-tab').classList.add('active');}await viewRestoringDashboardSetup();const analysisTab=$('analysis-tab'),indicatorsTab=$('indicators-tab'),showAnalysis=analysisTab.onclick,showIndicators=indicatorsTab.onclick;analysisTab.onclick=()=>{showAnalysis();saveUiState('analysis');};indicatorsTab.onclick=async()=>{await showIndicators();saveUiState('indicators');};if(restoreIndicators&&loadUiState().activeView==='indicators')await indicatorsTab.onclick();};
-const productDisplayNames={'379810.KS':'KODEX 미국나스닥100','426030.KS':'TIME 미국나스닥100액티브','0015B0.KS':'KoAct 미국나스닥성장기업액티브','434060.KS':'KODEX TDF2050액티브 적격','488770.KS':'KODEX 머니마켓액티브','069500.KS':'KODEX 200 (069500.KS)','114100.KS':'KODEX 국고채 3년 (114100.KS)','148070.KS':'KOSEF 국고채 10년 (148070.KS)'};
 function productDetailAssets(def,tickers){const displayTickers=tickers.filter(ticker=>!Object.values(FX_TICKER_BY_SUFFIX).includes(ticker)),source=def.source?definitions.find(item=>item.strategy.id===def.source):def,required=source?.assets?.required||[],products=def.products||{},items=[],byTicker=new Map(),claimed=new Set(),hiddenAssets=new Set();for(const asset of required){const entries=Object.entries(products[asset]||((displayTickers.includes(asset))?{[asset]:1}:{})).filter(([ticker])=>displayTickers.includes(ticker)),mapped=entries.map(([ticker])=>ticker);if(mapped.some(ticker=>ticker!==asset))hiddenAssets.add(asset);for(const [ticker,share] of entries){const item=byTicker.get(ticker)||{ticker,mappings:[]};if(!byTicker.has(ticker)){byTicker.set(ticker,item);items.push(item);}item.mappings.push({asset,share});claimed.add(ticker);}}for(const ticker of displayTickers)if(!claimed.has(ticker)&&!hiddenAssets.has(ticker))items.push({ticker,mappings:[{asset:ticker,share:1}]});return items;}
-function productDetailLabel(item){const name=productDisplayNames[item.ticker]||item.ticker,mappings=item.mappings||[];if(mappings.length===1&&mappings[0].asset===item.ticker&&Math.abs(pct(mappings[0].share)-1)<1e-8)return name;return `${name} (${mappings.map(({asset,share})=>`${asset}${Math.abs(pct(share)-1)<1e-8?'':` ${percentText(pct(share)*100)}`}`).join(' · ')})`;}
+function productDetailLabel(item){const name=indicatorDisplayTicker(item.ticker),mappings=item.mappings||[];if(mappings.length===1&&mappings[0].asset===item.ticker&&Math.abs(pct(mappings[0].share)-1)<1e-8)return name;return `${name} (${mappings.map(({asset,share})=>`${indicatorDisplayTicker(asset)}${Math.abs(pct(share)-1)<1e-8?'':` ${percentText(pct(share)*100)}`}`).join(' · ')})`;}
 function productDetailPayload(history,returns,items){return history.map((row,index)=>{const target=row.target&&typeof row.target==='object'?row.target:null,weights=row.preWeights&&typeof row.preWeights==='object'?row.preWeights:row.weights||{};return {date:row.date.replaceAll('-','.'),return:percentText(returns[index]),assets:items.map(item=>({name:productDetailLabel(item,weights),current:percentText(Number(weights[item.ticker]||0)*100),target:target?percentText(Number(target[item.ticker]||0)*100):null})),executionDays:target?row.executionDays:null,state:row.state||''};});}
 const productMappedDetailRenderer=renderDetail;
 renderDetail=function(){productMappedDetailRenderer();const id=$('detail-strategy').value,entry=dashboardResults.get(id);if(!entry)return;const [def,allHistory]=entry,history=visibleHistory(allHistory);if(!history.length)return;const base=history[0].value,returns=history.map(row=>(row.value/base-1)*100),items=productDetailAssets(def,Object.keys(history[0].weights||{})),payload=productDetailPayload(history,returns,items),traces=[];for(const item of items)traces.push({x:history.map(row=>row.date),y:history.map((row,index)=>Number(row.weights?.[item.ticker]||0)*returns[index]),name:productDetailLabel(item,history.at(-1).weights),stackgroup:'portfolio-return',mode:'lines',line:{width:.4},hoverinfo:'skip'});traces.push({x:history.map(row=>row.date),y:returns,name:'누적 수익률',showlegend:false,line:{color:'#182433',width:1.2},customdata:payload,hoverinfo:'none'});const hasEventMetadata=history.some(row=>row.target),events=history.map((row,index)=>({row,index})).filter(({row,index})=>hasEventMetadata?Boolean(row.target):(index>0&&items.some(item=>Math.abs(Number(row.weights?.[item.ticker]||0)-Number(history[index-1].weights?.[item.ticker]||0))>=.02)));if(events.length)traces.push({x:events.map(item=>item.row.date),y:events.map(item=>returns[item.index]),name:'리밸런싱',mode:'markers',marker:{symbol:'diamond',size:9,color:'#F23645',line:{color:'#fff',width:1}},hoverinfo:'skip'});const start=history[0].date,end=history.at(-1).date,layout=chartLayout('누적 수익률',{slider:true,selector:true,height:520,start,end});layout.xaxis.unifiedhovertitle={text:'%{x|%Y.%m.%d}'};Plotly.react('detail-plot',traces,layout,graphConfig);bindChartTooltip('detail-plot','detail');};
@@ -700,7 +701,7 @@ const FX_TICKER_BY_SUFFIX = {'.KS': 'KRW=X', '.KQ': 'KRW=X'};
 const TDF2050_PROXY_COMPONENT_WEIGHTS = {SPY:.4081,VXUS:.3339,BND:.258};
 const KRW_ADJUSTED_SUFFIX = '_KRW';
 const DATA_PROXY_TICKER_PATTERN = /^[A-Z0-9_.^=:-]{1,24}$/;
-const KNOWN_MARKET_FIELDS = new Set(['open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
+const KNOWN_MARKET_FIELDS = new Set(['k01','open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
 function definitionById(id, all=definitions){return all.find(item=>item?.strategy?.id===id)||null;}
 function krwAdjustedBaseTicker(ticker){const value=String(ticker||'').toUpperCase();return value.endsWith(KRW_ADJUSTED_SUFFIX)?value.slice(0,-KRW_ADJUSTED_SUFFIX.length):null;}
 function isKrwAdjustedTicker(ticker){return Boolean(krwAdjustedBaseTicker(ticker));}
@@ -711,6 +712,7 @@ function strategyDependencies(def, all=definitions, seen=new Set()){
   if(seen.has(def.strategy.id))throw Error(`source 전략이 순환 참조합니다: ${def.strategy.id}`);
   const nextSeen=new Set([...seen,def.strategy.id]),source=def.source?definitionById(def.source,all):def;
   if(!source)throw Error(`source 전략을 찾을 수 없습니다: ${def.source}`);
+  if(source.signal_model==='kospi-k01-v1')return {calculation:source,tickers:def.source?['^KS11',...Object.values(def.products).flatMap(item=>Object.keys(item))]:source.assets.required.includes('BIL')?['^KS11','BIL','KRW=X']:[...source.assets.required]};
   const base=def.source?strategyDependencies(source,all,nextSeen):{calculation:source,tickers:[...(source.assets?.required||[]),...(source.assets?.observations||[])]};
   const tickers=[...new Set([...base.tickers,...Object.values(def.products||{}).flatMap(value=>Object.keys(value||{}))])];
   if(base.calculation.valuation?.fx_ticker)tickers.push(base.calculation.valuation.fx_ticker);
@@ -747,7 +749,7 @@ function validateStrategy(def,all=definitions){const {calculation,tickers}=strat
 function openCache(){return new Promise((resolve,reject)=>{const request=indexedDB.open('investment-strategy-data',3);request.onupgradeneeded=()=>{const db=request.result;for(const name of ['prices','market-data','strategy-results'])if(!db.objectStoreNames.contains(name))db.createObjectStore(name);};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
 async function cachedResult(key){const db=await openCache();return new Promise((resolve,reject)=>{const request=db.transaction('strategy-results').objectStore('strategy-results').get(key);request.onsuccess=()=>resolve(request.result||null);request.onerror=()=>reject(request.error);});}
 async function saveCachedResult(key,value){const db=await openCache();return new Promise((resolve,reject)=>{const request=db.transaction('strategy-results','readwrite').objectStore('strategy-results').put(value,key);request.onsuccess=()=>resolve();request.onerror=()=>reject(request.error);});}
-function refreshIndicatorTickerCatalog(data){const select=$('indicator-ticker');if(select)select.innerHTML=Object.keys(data).sort().map(ticker=>`<option value="${ticker}">${ticker}</option>`).join('');if(indicatorControlsInitialized)setupIndicatorControls();}
+function refreshIndicatorTickerCatalog(data){const select=$('indicator-ticker');if(select)select.innerHTML=Object.keys(data).sort().map(ticker=>`<option value="${ticker}">${tooltipEscape(indicatorDisplayTicker(ticker))}</option>`).join('');if(indicatorControlsInitialized)setupIndicatorControls();}
 async function loadCachedTickerData(data,tickers){for(const ticker of tickers)if(!data[ticker]){const cached=await cachedPrices(ticker);if(cached)data[ticker]=addStrategyIndicators(cached.rows||cached);}}
 function latestCachedDate(rows){return rows.reduce((latest,row)=>row.Date&&row.Date>latest?row.Date:latest,'');}
 function earliestCachedDate(rows){return rows.reduce((earliest,row)=>row.Date&&(!earliest||row.Date<earliest)?row.Date:earliest,'');}
@@ -757,7 +759,11 @@ const PROXY_REFRESH_INTERVAL_MS=15*60*1000;
 async function fetchProxyTickerData(data,tickers,historyStart=null,includeLabels=false,refresh=false){
   const now=Date.now(),groups=new Map();
   for(const ticker of [...new Set(tickers.filter(isDataProxyTicker))]){
-    const rows=data[ticker]||[],earliest=earliestCachedDate(rows),requiredStart=historyStart&&(!earliest||earliest>historyStart)?historyStart:null;
+    const rows=data[ticker]||[],earliest=earliestCachedDate(rows);
+    const kospiStart=tickers.includes('^KS11')&&({'^KS11':'1996-12-11','KRW_CASH':'1996-12-11'})[ticker];
+    const requiredStart=kospiStart&&(!earliest||earliest>kospiStart)?kospiStart:
+      ticker==='488770.KS'&&earliest>'2024-08-06'?'2024-08-01':
+      historyStart&&(!earliest||earliest>historyStart)?historyStart:null;
     if(!refresh&&!includeLabels&&!requiredStart&&rows.length&&now-(proxyTickerFreshness.get(ticker)||0)<PROXY_REFRESH_INTERVAL_MS)continue;
     const start=requiredStart||latestCachedDate(rows)||'2010-01-01';
     (groups.get(start)||groups.set(start,[]).get(start)).push(ticker);
@@ -767,16 +773,19 @@ async function fetchProxyTickerData(data,tickers,historyStart=null,includeLabels
   const batches=[];
   for(const [startDate,group] of groups)for(let offset=0;offset<group.length;offset+=20)batches.push([startDate,group.slice(offset,offset+20)]);
   await Promise.all(batches.map(async([startDate,requested])=>{
-    const requestKey=`${startDate}:${requested.slice().sort().join(',')}:${includeLabels?'labels':'prices'}`;
+    const needNames=includeLabels||requested.some(ticker=>!configuredInstrumentName(ticker));
+    const requestKey=`${startDate}:${requested.slice().sort().join(',')}:${needNames?'labels':'prices'}`;
     if(proxyRequests.has(requestKey))return proxyRequests.get(requestKey);
     const request=(async()=>{
-      const endpoint=new URL('/prices',proxyUrl);endpoint.searchParams.set('tickers',requested.join(','));endpoint.searchParams.set('start',startDate);if(includeLabels)endpoint.searchParams.set('include_labels','1');
+      const endpoint=new URL('/prices',proxyUrl);endpoint.searchParams.set('tickers',requested.join(','));endpoint.searchParams.set('start',startDate);if(needNames)endpoint.searchParams.set('include_labels','1');
       if(refresh)endpoint.searchParams.set('refresh','1');
       for(const ticker of requested)webDataState(ticker,{status:'loading'});
       try{
         const response=await fetch(endpoint,{cache:'default',signal:AbortSignal.timeout(25000)}),payload=await response.json();
         if(!response.ok)throw Error(payload.error||'시장 데이터 다운로드에 실패했습니다.');
-        for(const [ticker,label] of Object.entries(payload.labels||{}))if(typeof label==='string'&&label.trim())indicatorTickerLabels[ticker]=label.trim();
+        for(const [ticker,label] of Object.entries(payload.labels||{})){
+          if(!configuredInstrumentName(ticker)&&typeof label==='string'&&label.trim())indicatorTickerLabels[ticker]=label.trim();
+        }
         await Promise.all(Object.entries(payload.data||{}).map(async([ticker,rows])=>{
           const incoming=rows.map(row=>({Date:row.date,Open:row.open,High:row.high,Low:row.low,Close:row.close,Volume:row.volume,RawClose:row.raw_close??row.close,Dividends:row.dividends??0})),merged=mergeTickerRows(data[ticker],incoming);
           data[ticker]=merged;
@@ -784,7 +793,16 @@ async function fetchProxyTickerData(data,tickers,historyStart=null,includeLabels
           const ready=(!freshness||freshness.status==='fresh')&&(!freshness?.expected_session||latest>=freshness.expected_session);
           if(ready)proxyTickerFreshness.set(ticker,Date.now());else proxyTickerFreshness.delete(ticker);
           await saveCachedPrices(ticker,merged);
-          webDataState(ticker,{status:ready?'ready':'stale',latest,expected:freshness?.expected_session||null,error:ready?'':'최신 확정 자료를 기다리고 있습니다.'});
+          const failed = !ready && freshness?.status === 'stale';
+          const issue = freshness?.issue;
+          const error = ready ? '' : failed
+            ? (issue?.kind === 'fred_http'
+              ? `FRED 수집 오류(HTTP ${issue.status}). 마지막 확인 자료를 표시합니다. 자동 재시도 예정입니다.`
+              : '시세 수집에 실패해 마지막 확인 자료를 표시합니다. 자동 재시도 예정입니다.')
+            : ticker === 'BAA10Y'
+              ? 'FRED 관측값 또는 미국 거래일 자료의 갱신을 기다리고 있습니다.'
+              : '최신 확정 자료를 기다리고 있습니다.';
+          webDataState(ticker,{status:ready?'ready':failed?'failed':'stale',latest,expected:freshness?.expected_session||null,error});
         }));
         for(const ticker of requested)if(!payload.data?.[ticker])webDataState(ticker,{status:'failed',latest:latestCachedDate(data[ticker]||[]),error:'요청한 종목 자료가 응답에 없습니다.'});
       }catch(error){
@@ -891,7 +909,7 @@ runWithData=function(def,data,availableDefinitions=definitions,options={}){
   // source signals still use the source market, while target_deviation() sees
   // the aggregated KRW market values of the mapped products.
   const removeFx=mappedToKrwProducts?false:calculation.valuation?.currency==='USD'?true:calculation.valuation?false:(options.removeFx??true),optional=rotationOptionalTickers(def,availableDefinitions);
-  const valued=applyValuationData(calculation,data),rows=recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
+  const valued=applyValuationData(calculation,data),rows=calculation.signal_model==='kospi-k01-v1'?kospiSessions(data,validation.tickers):recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
   if(!rows.length)throw Error('지표 초기 계산 구간 이후에 공통 거래일이 남아 있지 않습니다.');
   const runtime=resolve(def,all,removeFx),portfolio=new Portfolio();
   for(const row of rows){portfolio.update(portfolioPrices(row.market,'open',removeFx,holdings),row.date);const signal=runtime.step(row.date,row.market,portfolio);if(!portfolio.history.length)portfolio.start(signal.target,signal.days,row.date,signal.reason||'INITIAL');else if(signal.rebalance)portfolio.start(signal.target,signal.days,row.date,signal.reason||'RULE');portfolio.record(row.date,portfolioPrices(row.market,'close',removeFx,holdings),signal.state);}
@@ -914,6 +932,7 @@ function backgroundRun(def,data,all){
     `const KRW_ADJUSTED_SUFFIX=${JSON.stringify(KRW_ADJUSTED_SUFFIX)};`,
     `const KNOWN_MARKET_FIELDS=new Set(${JSON.stringify([...KNOWN_MARKET_FIELDS])});`,
     `const SIMPLE_ROTATION_ASSET_CLASSES=${JSON.stringify(SIMPLE_ROTATION_ASSET_CLASSES)};`,
+    ...(typeof kospiSessions==='function'?[kospiSessions]:[]),
     definitionById,tickerFxRate,krwAdjustedBaseTicker,isKrwAdjustedTicker,strategyDependencies,expressionStrings,requiredMarketFields,
     `const simpleRotationValidator=${simpleRotationValidator.toString()};`,normalizeSimpleRotation,normalizeAutomaticValuation,validateStrategy,
     pct,normalizeExpr,evaluate,period,recordsFor,marketRow,stateName,rotationNumber,sameRotationMix,selectRotation,rotationExplanation,installRotation,installRotationStability,installRotationSuspension,installFinalTargetRebalance,browserNotificationPolicy,installBrowserNotificationContext,installBrowserNotificationRecording,applyRotationRiskCap,installRotationRiskCap,rollingMeanSeries,rollingStdSeries,rollingExtremeSeries,emaValues,addStrategyIndicators,applyValuationData,portfolioPrices,strategyHoldingTickers,valuationWeightPortfolio,resolve,Portfolio,Declarative,rotationOptionalTickers,validateCalculatedHistory,runWithMixedValuation,runWithData
@@ -965,12 +984,13 @@ function renderWebRecovery(){
     panel.addEventListener('click',event=>{const button=event.target.closest('button[data-recovery-action]');if(button)void retryWebsite(button.dataset.recoveryAction,button.dataset.recoveryId||'');});
   }
   const labels={loading:'처리 중',ready:'완료',stale:'자료 지연',failed:'실패',previous:'이전 자료로 계산'};
+  const labelFor=item=>item.status==='failed'&&item.latest?'수집 오류':labels[item.status];
   const escape=value=>String(value||'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-  const rows=[...webRecovery.prices].map(([id,item])=>({id,item,name:id,action:'data'})).concat([...webRecovery.strategies].map(([id,item])=>({id,item,name:item.name,action:'calculate'})));
+  const rows=[...webRecovery.prices].map(([id,item])=>({id,item,name:indicatorDisplayTicker(id),action:'data'})).concat([...webRecovery.strategies].map(([id,item])=>({id,item,name:item.name,action:'calculate'})));
   const failed=rows.filter(({item})=>['stale','failed','previous'].includes(item.status));
   const loading=rows.some(({item})=>item.status==='loading');
   if(failed.length)panel.open=true;
-  panel.innerHTML=`<summary>데이터·계산 상태 · ${webRecovery.bootstrapError?'전략 목록 로드 실패':failed.length?`${failed.length}개 확인 필요`:loading?'처리 중':rows.length?'완료':'대기'}${webRecovery.busy?' · 재시도 중':''}</summary>${webRecovery.bootstrapError?`<p>${escape(webRecovery.bootstrapError)}</p>`:''}<div style="margin-top:10px"><button class="btn btn-sm" data-recovery-action="all" ${webRecovery.busy?'disabled':''}>실패 항목 다시 시도</button></div><ul style="margin-top:10px">${rows.map(({id,item,name,action})=>`<li>${escape(name)} · ${labels[item.status]}${item.latest?` · 자료/계산 기준일 ${escape(item.latest)}`:''}${item.expected?` · 기대 자료일 ${escape(item.expected)}`:''}${item.checkedAt?` · 조회 ${escape(item.checkedAt)}`:''}${item.error?`<br>${escape(item.error)}`:''} ${['failed','stale','previous'].includes(item.status)?`<button class="btn btn-sm" data-recovery-action="${action}" data-recovery-id="${escape(id)}" ${webRecovery.busy?'disabled':''}>${action==='data'?'데이터 다시 받기':'전략 다시 계산'}</button>`:''}</li>`).join('')}</ul>`;
+  panel.innerHTML=`<summary>데이터·계산 상태 · ${webRecovery.bootstrapError?'전략 목록 로드 실패':failed.length?`${failed.length}개 확인 필요`:loading?'처리 중':rows.length?'완료':'대기'}${webRecovery.busy?' · 재시도 중':''}</summary>${webRecovery.bootstrapError?`<p>${escape(webRecovery.bootstrapError)}</p>`:''}<div style="margin-top:10px"><button class="btn btn-sm" data-recovery-action="all" ${webRecovery.busy?'disabled':''}>실패 항목 다시 시도</button></div><ul style="margin-top:10px">${rows.map(({id,item,name,action})=>`<li>${escape(name)} · ${labelFor(item)}${item.latest?` · 자료/계산 기준일 ${escape(item.latest)}`:''}${item.expected?` · 기대 자료일 ${escape(item.expected)}`:''}${item.checkedAt?` · 조회 ${escape(item.checkedAt)}`:''}${item.error?`<br>${escape(item.error)}`:''} ${['failed','stale','previous'].includes(item.status)?`<button class="btn btn-sm" data-recovery-action="${action}" data-recovery-id="${escape(id)}" ${webRecovery.busy?'disabled':''}>${action==='data'?'데이터 다시 받기':'전략 다시 계산'}</button>`:''}</li>`).join('')}</ul>`;
 }
 async function retryWebsite(action,id=''){
   if(webRecovery.busy)return;webRecovery.busy=true;renderWebRecovery();
@@ -1176,13 +1196,25 @@ const DEFAULT_WEB_START_DATE='2012-01-03';
 function defaultStartDate(first,last){
   return DEFAULT_WEB_START_DATE>=first&&DEFAULT_WEB_START_DATE<=last?DEFAULT_WEB_START_DATE:first;
 }
-function populateAnalysisPeriod(){
+function populateAnalysisPeriod(full=false){
   const dates=[...dashboardResults.values()]
     .flatMap(([,history])=>history.map(row=>row.date))
     .filter(Boolean)
     .sort();
   if(!dates.length)return;
   const start=$('start-date'),end=$('end-date'),first=dates[0],last=dates.at(-1);
+  const kospi=[...dashboardResults.values()].find(([def])=>def.signal_model==='kospi-k01-v1');
+  const previous=loadUiState();
+  const availableFrom=kospi?.[1][0]?.date;
+  if(full || (availableFrom && (!previous.kospiHistoryFrom || availableFrom<previous.kospiHistoryFrom))){
+    start.value=first;
+    end.value=last;
+    if(availableFrom){
+      try{localStorage.setItem(uiStateKey,JSON.stringify({...previous,kospiHistoryFrom:availableFrom}));}catch{}
+    }
+    saveUiState();
+    return;
+  }
   if(!start.value||start.value<first||start.value>last)start.value=defaultStartDate(first,last);
   if(!end.value||end.value<first||end.value>last)end.value=last;
 }
@@ -1225,11 +1257,9 @@ async function bootstrapDashboard(){
 }
 bootstrapDashboard().catch(error=>{$('status').textContent=`오류: ${error.message}`;webRecovery.bootstrapError=String(error.message||error);renderWebRecovery();});
 
-// Keep product-backed instruments readable throughout indicator research while
-// retaining the ticker as the stable value used by selection and calculation.
-function isIndicatorProductCode(ticker){return /^[0-9A-Z]{6}\.(?:KS|KQ)$/i.test(ticker);}
+// Resolve names only for display. Selections and orders keep their symbols.
 function indicatorDisplayTicker(ticker){
-  return isIndicatorProductCode(ticker)?(indicatorTickerLabels[ticker]||productDisplayNames[ticker]||ticker):ticker;
+  return instrumentName(ticker,indicatorTickerLabels);
 }
 function localizeIndicatorProductNames(){
   document.querySelectorAll('.research-indicator-column-toggle[data-ticker]').forEach(button=>{
@@ -1283,7 +1313,7 @@ function normalizeSimpleRotation(def){
 }
 function normalizeAutomaticValuation(def){
   if(!def||def.valuation||def.source)return def;
-  const foreign=(def.assets?.required||[]).filter(ticker=>ticker!=='KRW=X'&&!/\.(KS|KQ)$/i.test(String(ticker)));
+  const foreign=(def.assets?.required||[]).filter(ticker=>!['KRW=X','KRW_CASH','^KS11'].includes(ticker)&&!/\.(KS|KQ)$/i.test(String(ticker)));
   return foreign.length?{...def,valuation:{currency:'KRW',fx_ticker:'KRW=X',foreign_assets:foreign,signal_currency:'LOCAL'}}:def;
 }
 function usdValuationDefinition(def){return {...def,valuation:{currency:'USD',foreign_assets:[],signal_currency:'USD'}};}
@@ -1390,6 +1420,14 @@ const flatpickrDashboardSetup=setupDashboard;
 setupDashboard=async function(){
   await flatpickrDashboardSetup();
   mountDateRangePicker('analysis-date-range','start-date','end-date','분석 기간');
+  if(!$('analysis-full-period')){
+    const full=document.createElement('button');
+    full.id='analysis-full-period';full.type='button';full.className='btn btn-sm btn-outline-primary';
+    full.textContent='전체 기간';
+    full.title='선택한 전략의 첫 계산일부터 최신 거래일까지 표시';
+    full.onclick=()=>{populateAnalysisPeriod(true);refreshAnalysisRange();};
+    $('start-date').closest('.research-control').append(full);
+  }
   mountDateRangePicker('indicator-date-range','indicator-start-date','indicator-end-date','지표 연구 기간');
 };
 
@@ -2503,7 +2541,7 @@ async function addIndicatorComparisonTicker(value){
   const data=await loadData(),start=$('indicator-start-date')?.value||'2010-01-01';
   const alreadyVisible=Object.hasOwn(indicatorTickerData(data),ticker);
   await loadCachedTickerData(data,[ticker]);
-  await fetchProxyTickerData(data,[ticker],start,isIndicatorProductCode(ticker));
+  await fetchProxyTickerData(data,[ticker],start,true);
   if(!(data[ticker]||[]).length)throw Error(`시세를 찾을 수 없습니다: ${ticker}`);
   if(!alreadyVisible)indicatorCustomTickers.add(ticker);
   indicatorSelection.add(`${ticker}|Close`);
@@ -2517,6 +2555,7 @@ async function removeIndicatorComparisonTicker(ticker){
   ticker=normalizeComparisonTicker(ticker);
   if(!indicatorCustomTickers.has(ticker))return;
   indicatorCustomTickers.delete(ticker);
+  indicatorHiddenTraceNames.delete(`${indicatorDisplayTicker(ticker)} · 종가`);
   delete indicatorTickerLabels[ticker];
   for(const key of [...indicatorSelection])if(key.startsWith(`${ticker}|`))indicatorSelection.delete(key);
   indicatorHiddenTraceNames.delete(`${ticker} · 종가`);
@@ -2524,7 +2563,7 @@ async function removeIndicatorComparisonTicker(ticker){
   saveUiState();
   const data=await loadData();
   refreshIndicatorTickerCatalog(data);
-  setIndicatorCompareMessage(`${ticker} 종목 컬럼을 삭제했습니다.`,'success');
+  setIndicatorCompareMessage(`${indicatorDisplayTicker(ticker)} 종목 컬럼을 삭제했습니다.`,'success');
   await renderIndicators();
 }
 function bindIndicatorComparisonInput(){
@@ -2539,7 +2578,7 @@ function bindIndicatorComparisonInput(){
     try{
       const ticker=await addIndicatorComparisonTicker(input.value);
       input.value='';
-      setIndicatorCompareMessage(`${ticker}를 새 종목 컬럼으로 추가했습니다.`,'success');
+      setIndicatorCompareMessage(`${indicatorDisplayTicker(ticker)} 종목을 추가했습니다.`,'success');
     }catch(error){
       setIndicatorCompareMessage(error instanceof Error?error.message:String(error),'error');
       input.select();
@@ -2586,7 +2625,7 @@ if(detailCurrencyToggle){
 function syncDetailCurrencyChoice(){
   const toggle=$('detail-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('detail-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source),label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||definition?.signal_model==='kospi-k01-v1',label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;detailFxHistories.clear();}
@@ -2594,7 +2633,7 @@ function syncDetailCurrencyChoice(){
 function syncIndicatorCurrencyChoice(){
   const toggle=$('indicator-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('indicator-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source),label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||definition?.signal_model==='kospi-k01-v1',label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;indicatorFxHistories.clear();}

@@ -88,6 +88,21 @@ test("BAA10Y uses only the preceding FRED observation on QQQ sessions", async (c
   ]);
 });
 
+test("K01P loads the first 488770 session and replaces a stale adjusted tail", async context => {
+  const originalFetch=globalThis.fetch;
+  context.after(()=>{globalThis.fetch=originalFetch;});
+  const dates=['2024-08-06','2024-08-30'];
+  const quote={open:[100,101],high:[100,101],low:[100,101],close:[100,101],volume:[1,1]};
+  globalThis.fetch=async()=>Response.json({chart:{result:[{timestamp:dates.map(d=>Date.parse(d)/1000),
+    indicators:{quote:[quote],adjclose:[{adjclose:[96,97]}]}}]}});
+  const cache=new Map([
+    ['market-refresh:488770.KS',JSON.stringify({full_history_start:1})],
+    ['notification-tail:488770.KS',JSON.stringify([{Date:dates[1],Close:101,Open:101}])],
+  ]);
+  const result=await loadPriceRange({MARKET_DATA:{get:async key=>cache.get(key)}},null,'488770.KS',Date.parse('2010-01-01')/1000,Date.parse('2024-09-01')/1000);
+  assert.deepEqual(result.rows.map(r=>[r.date,r.close]),[[dates[0],96],[dates[1],97]]);
+});
+
 test("loadPriceRange serves cached rows when every upstream host is rate limited", async (context) => {
   const originalFetch = globalThis.fetch;
   context.after(() => { globalThis.fetch = originalFetch; });

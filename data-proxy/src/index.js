@@ -1,3 +1,5 @@
+import {configuredInstrumentName, instrumentName} from "./instrument-names.js";
+import {loadKrwCash} from "./krw-cash.js";
 import {
   TDF2050_PROXY_COMPONENT_WEIGHTS,
   addIndicators,
@@ -179,11 +181,17 @@ export async function loadLaggedBaaSpread(start, end, {bypassCache = false, qqqR
   ]);
   if (!reply.ok) throw new Error(`BAA10Y: FRED returned ${reply.status}`);
   const csv = await boundedText(reply);
+  if (!/^(observation_date|DATE),BAA10Y\r?\n/.test(csv)) throw Error("BAA10Y: invalid FRED header");
   return alignBaaSpread(csv, qqq);
 }
 
 function alignBaaSpread(csv, qqq) {
-  const observations = csv.trim().split(/\r?\n/).slice(1).map(line => {
+  // A blank row is a reported non-observation. A missing row at the end
+  // means the publication may still be pending, not a new QQQ data point.
+  const lines = csv.trim().split(/\r?\n/);
+  const publishedThrough = /^(\d{4}-\d\d-\d\d),(?:-?\d+(?:\.\d+)?|\.?)$/.exec(lines.at(-1))?.[1];
+  if (!publishedThrough) throw Error("BAA10Y: invalid FRED observation");
+  const observations = lines.slice(1).map(line => {
     const [date, value] = line.split(",");
     const valid = /^-?\d+(?:\.\d+)?$/.test((value || "").trim());
     return {date, value: valid ? Number(value) : NaN};
@@ -193,11 +201,16 @@ function alignBaaSpread(csv, qqq) {
   let last = null;
   const rows = [];
   for (const quote of qqq) {
+    if (quote.date > publishedThrough && previousUsEquitySession(quote.date) > publishedThrough) continue;
     while (position < observations.length && observations[position].date < quote.date) {
       last = observations[position].value;
       position++;
     }
     if (!Number.isFinite(last)) continue;
+    if (quote.date > publishedThrough) {
+      const prior = previousUsEquitySession(quote.date);
+      if (observations[position-1].date < previousUsEquitySession(previousUsEquitySession(prior))) continue;
+    }
     rows.push({
       date: quote.date, open: last, high: last, low: last,
       close: last, volume: 0,
@@ -383,6 +396,11 @@ async function saveRecentPriceRows(env, ctx, ticker, baseRows, rows) {
 }
 
 export async function loadPriceRange(env, ctx, ticker, start, end, loadFallbackTicker = null) {
+  if(ticker==='KRW_CASH'){
+    const last=Date.parse(expectedCompletedSession(ticker))/1000;
+    const rows=await loadKrwCash(env,start,Math.min(end,last+86400));
+    return {rows,stale:false};
+  }
   const baseTicker = krwAdjustedBaseTicker(ticker);
   if (baseTicker) {
     const [base, fx] = await Promise.all([
@@ -412,14 +430,22 @@ export async function loadPriceRange(env, ctx, ticker, start, end, loadFallbackT
       ? env.MARKET_DATA.get(`recent-prices:${ticker}`).then(value => JSON.parse(value || "null"))
       : null,
   ]);
-  let normalized = mergePriceRows(baseRows, Array.isArray(recentRows) ? recentRows : []);
+  // A verified relay correction takes precedence over an older public overlay.
+  const overlay = Array.isArray(recentRows) ? recentRows : [];
+  let normalized = mergePriceRows(baseRows, ticker === 'BAA10Y' && baseRows.coverageStart
+    ? overlay.filter(row => row.date > baseRows.at(-1)?.date) : overlay);
   let stale = false;
+  let issue;
   const earliest = normalized.reduce((date, row) => !date || row.date < date ? row.date : date, "");
   const latest = normalized.reduce((date, row) => row.date > date ? row.date : date, "");
   const segments = [];
   // Recent KV rows are only a small overlay, not proof that the historical
   // interval between the first and last cached row is complete.
-  if (!baseRows.length) segments.push([start, end]);
+  // A rolling notification tail can omit the first trading days and mix
+  // pre/post-distribution adjustments. Request one continuous adjusted series.
+  const moneyMarketHistory = (ticker === "488770.KS" && start <= Date.parse('2024-08-06')/1000)
+    || (ticker === "BIL" && start <= Date.parse('2007-05-30')/1000);
+  if (!baseRows.length || moneyMarketHistory) segments.push([start, end]);
   else {
     const earliestSecond = Math.floor(Date.parse(earliest) / 1000);
     const latestSecond = Math.floor(Date.parse(latest) / 1000);
@@ -432,12 +458,20 @@ export async function loadPriceRange(env, ctx, ticker, start, end, loadFallbackT
     if (segmentStart >= segmentEnd) continue;
     try {
       const incoming = await loadTicker(ticker, segmentStart, segmentEnd);
+      if (moneyMarketHistory && incoming.length && incoming.at(-1).date >= (normalized.at(-1)?.date || '')) {
+        normalized = incoming;
+        continue;
+      }
       const merged = mergePriceRows(normalized, incoming);
       if (!samePriceRows(normalized, merged)) {
         normalized = merged;
         await saveRecentPriceRows(env, ctx, ticker, baseRows, normalized);
       }
     } catch (error) {
+      if (ticker === 'BAA10Y') {
+        const code = /^BAA10Y: FRED returned (\d{3})$/.exec(error.message)?.[1];
+        issue = code ? {kind:'fred_http', status:Number(code)} : {kind:'collection'};
+      }
       if (loadFallbackTicker) {
         fallbackRows ||= await loadFallbackTicker(ticker);
         const merged = mergePriceRows(normalized, fallbackRows);
@@ -453,7 +487,7 @@ export async function loadPriceRange(env, ctx, ticker, start, end, loadFallbackT
   const completedSession = expectedCompletedSession(ticker);
   const rows = rowsWithinRange(normalized, start, end).filter(row => row.date <= completedSession);
   if (!rows.length) throw new Error(`${ticker}: no daily price data available`);
-  return {rows, stale};
+  return {rows, stale, ...(issue ? {issue} : {})};
 }
 
 function requireNotificationAuth(request, env) {
@@ -545,24 +579,31 @@ function zonedDateParts(now, timeZone) {
   };
 }
 
-function previousWeekday(date, includeDate = false) {
+// Weekday KRX closures including exchange year-end, elections and substitutes.
+// Renew against the KRX calendar annually. Additional closures are additive.
+const krxClosures = new Set([
+  ...'01-01 02-16 02-17 02-18 03-02 05-01 05-05 05-25 06-03 07-17 08-17 09-24 09-25 10-05 10-09 12-25 12-31'.split(' ').map(d=>'2026-'+d),
+  ...'01-01 02-08 02-09 03-01 05-03 05-05 05-13 07-19 08-16 09-14 09-15 09-16 10-04 10-11 12-27 12-31'.split(' ').map(d=>'2027-'+d),
+]);
+function previousKrxSession(date, includeDate = false) {
   const value = new Date(`${date}T12:00:00Z`);
   if (!includeDate) value.setUTCDate(value.getUTCDate() - 1);
-  while (value.getUTCDay() === 0 || value.getUTCDay() === 6) {
+  while (value.getUTCDay() === 0 || value.getUTCDay() === 6 ||
+         krxClosures.has(value.toISOString().slice(0,10))) {
     value.setUTCDate(value.getUTCDate() - 1);
   }
   return value.toISOString().slice(0, 10);
 }
 
 function tickerMarket(ticker) {
-  return /\.(KS|KQ)$/i.test(ticker) ? "KRX" : "US";
+  return ticker === "^KS11" || ticker === "KRW_CASH" || /\.(KS|KQ)$/i.test(ticker) ? "KRX" : "US";
 }
 
 export function expectedCompletedSession(ticker, now = Date.now()) {
   const market = tickerMarket(ticker);
   const local = zonedDateParts(now, market === "KRX" ? "Asia/Seoul" : "America/New_York");
   const closeMinute = market === "KRX" ? 16 * 60 + 10 : 16 * 60 + 15;
-  return market==='US'?previousUsEquitySession(local.date,local.minute>=closeMinute):previousWeekday(local.date, local.minute >= closeMinute);
+  return market==='US'?previousUsEquitySession(local.date,local.minute>=closeMinute):previousKrxSession(local.date, local.minute >= closeMinute);
 }
 
 function refreshMetadataKey(ticker) {
@@ -596,6 +637,8 @@ export function usesCompositeValuation(definitions, definition) {
 }
 
 export function historyOptionsForTicker(ticker, hasCompositeValuation) {
+  if (ticker === "^KS11" || ticker === "KRW_CASH") return {historyStart:"1996-12-11",preserveAllHistory:true};
+  if (ticker === "488770.KS") return {historyStart:"2024-08-01",preserveAllHistory:true};
   return hasCompositeValuation && COMPOSITE_VALUATION_TICKERS.has(ticker)
     ? COMPOSITE_HISTORY_OPTIONS
     : {};
@@ -697,7 +740,7 @@ export async function refreshNotificationTicker(env, ticker, {
   const requiredStart = Math.floor((historyStart ? Date.parse(historyStart) : now - lookbackDays * 86400000) / 1000);
   const earliest = existing.reduce((date, row) => !date || row.Date < date ? row.Date : date, "");
   const historyMonth=new Date(now).toISOString().slice(0,7);
-  const needsHistory = forceRefresh || !earliest || historyStart && (!metadata?.history_start || metadata.history_start>requiredStart || metadata.history_month!==historyMonth)
+  const needsHistory = forceRefresh || !earliest || (ticker==='488770.KS' && preserveAllHistory && earliest>'2024-08-06') || historyStart && (!metadata?.history_start || metadata.history_start>requiredStart || metadata.history_month!==historyMonth)
     || existing.length < tailRows && Date.parse(earliest) / 1000 > requiredStart
       && (!metadata?.history_start || metadata.history_start > requiredStart + 86400 || Number(metadata.history_tail_rows || 0) < tailRows);
   const retryAt = Date.parse(metadata?.next_refresh_at || "");
@@ -722,7 +765,9 @@ export async function refreshNotificationTicker(env, ticker, {
     : latest ? Math.floor(Date.parse(latest) / 1000) - 7 * 86400 : requiredStart;
   let rows = existing, errorMessage = null;
   try {
-    const incoming = await loadRows(ticker, start, Math.floor(now / 1000), {bypassCache: true, budget});
+    const incoming = ticker==='KRW_CASH'
+      ? await loadKrwCash(env,start,Date.parse(expectedSession)/1000+86400,(url,options)=>budgetFetch(url,options,budget))
+      : await loadRows(ticker, start, Math.floor(now / 1000), {bypassCache: true, budget});
     const normalized=incoming.filter(row => row.date <= expectedSession).map(row => ({Date: row.date, Open: row.open, High: row.high, Low: row.low, Close: row.close, Volume: row.volume, RawClose: row.raw_close, Dividends: row.dividends}));
     const merged=mergeRows(existing,normalized);
     const retained=preserveAllHistory ? merged : merged.slice(-Math.max(tailRows, existing.length));
@@ -826,7 +871,7 @@ export async function notificationEvaluation(request, env) {
     const baseTicker = krwAdjustedBaseTicker(ticker);
     data[ticker] = buildKrwAdjustedRows(data[baseTicker] || [], data["KRW=X"] || []);
   }
-  const tickerLabels = await cachedTickerLabels(env, tickers, true);
+  const tickerLabels = await cachedTickerLabels(env, tickers, requestBudget);
   const lastDates = body.last_evaluated_dates || {}, evaluations = [];
   let decisionAdvanced = false;
   for (const definition of selected) {
@@ -878,6 +923,7 @@ export async function notificationEvaluation(request, env) {
     const events = history.filter(row => row.target && Number(row.notificationContext?.target_deviation || 0) > 1e-8 && row.date > prior);
     const event = events.at(-1);
     const alertMetadata = {
+      ...(calculationDefinition(definitions, definition)?.signal_model === "kospi-k01-v1" ? {signal_market:"KRX"} : {}),
       strategy_id: definition.strategy.id,
       strategy_name: definition.strategy.name,
       strategy_version: String(definition.strategy.version || ""),
@@ -915,7 +961,7 @@ export async function notificationEvaluation(request, env) {
       variables: latestContext.variables || {},
       confirmations: latestContext.confirmations || [],
       market: latestContext.market || {},
-      notification_display: latestContext.notification_display || null,
+      notification_display: namedNotificationDisplay(latestContext.notification_display, tickerLabels),
       mapped_products: Boolean(latestContext.mapped_products),
       source_strategy_id: latestContext.source_strategy_id || null,
       source_current_weights: latestContext.source_current_weights || null,
@@ -932,7 +978,8 @@ export async function notificationEvaluation(request, env) {
       state: history.at(-1)?.state || "",
       state_values: latestContext?.state_values || {},
       mapped_products: Boolean(latestContext?.mapped_products),
-      alerts,
+      alerts: alerts.map(alert=>({...alert,product_names:tickerLabels,
+        notification_display:namedNotificationDisplay(alert.notification_display,tickerLabels)})),
       evaluation_status: blocking.length ? "BLOCKED" : "READY",
       blocking_tickers: blocking,
       calculation_basis:nextSnapshot.calculation_basis||null,
@@ -1004,17 +1051,28 @@ function aggregateRefresh(freshness) {
   };
 }
 
-export async function loadTickerLabel(ticker) {
+// Only the rendered copy gets a readable ticker. Keep the snapshot, signal
+// fields, order keys and event identifiers independent of presentation.
+export function namedNotificationDisplay(display, labels) {
+  if (!display?.market) return display || null;
+  return {...display, market:display.market.map(item=>{
+    const code=item.ticker_code || item.ticker;
+    return {...item,ticker_code:code,ticker:instrumentName(code,labels)};
+  })};
+}
+
+export async function loadTickerLabel(ticker, budget = null) {
   const upstreamTicker = ticker === "KRW=X" ? "USDKRW=X" : ticker;
   let lastStatus = null, lastError = null;
   for (const host of YAHOO_CHART_HOSTS) {
     const source = new URL(`https://${host}/v8/finance/chart/${encodeURIComponent(upstreamTicker)}`);
     source.search = new URLSearchParams({range: "5d", interval: "1d"});
     try {
-      const upstream = await fetch(source, {
+      const upstream = await budgetFetch(source, {
         headers: YAHOO_HEADERS,
         cf: {cacheTtl: TICKER_LABEL_CACHE_SECONDS, cacheEverything: true},
-      });
+        signal:AbortSignal.timeout(3000),
+      }, budget);
       if (!upstream.ok) { lastStatus = upstream.status; continue; }
       const meta = (await upstream.json())?.chart?.result?.[0]?.meta || {};
       const label = String(meta.shortName || meta.longName || "").trim();
@@ -1025,19 +1083,23 @@ export async function loadTickerLabel(ticker) {
   throw new Error(`${ticker}: label upstream request failed`, {cause: lastError});
 }
 
-async function cachedTickerLabels(env, tickers, cachedOnly = false) {
-  if (!env.MARKET_DATA) return {};
+export async function cachedTickerLabels(env, tickers, budget = null) {
   const labels = await Promise.all([...tickers]
-    .filter(ticker => ticker !== "TDF2050_PROXY" && !krwAdjustedBaseTicker(ticker))
     .map(async ticker => {
+      const configured = configuredInstrumentName(ticker);
+      if (configured) return [ticker,configured];
+      if (krwAdjustedBaseTicker(ticker)) return null;
       const key = `ticker-label:${ticker}`;
-      const cached = await env.MARKET_DATA.get(key);
-      if (cached) return [ticker, cached];
-      if (cachedOnly) return null;
       try {
-        const label = await loadTickerLabel(ticker);
+        const cached = await env.MARKET_DATA?.get(key);
+        if (cached?.trim()) return [ticker, cached.trim()];
+      } catch { /* A missing cache must not block the price response. */ }
+      try {
+        if (budget && budget.remaining<=4) return null;
+        const label = await loadTickerLabel(ticker,budget);
         if (!label) return null;
-        await env.MARKET_DATA.put(key, label, {expirationTtl: TICKER_LABEL_CACHE_SECONDS});
+        try { await env.MARKET_DATA?.put(key, label, {expirationTtl: TICKER_LABEL_CACHE_SECONDS}); }
+        catch { /* The label can still be used for this response. */ }
         return [ticker, label];
       } catch { return null; }
     }));
@@ -1173,7 +1235,11 @@ async function notificationBootstrap(request, env) {
   if (hasTdfProxy) for (const ticker of Object.keys(TDF2050_PROXY_COMPONENT_WEIGHTS)) tickers.add(ticker);
   const directTickers = [...tickers].filter(ticker => ticker !== "TDF2050_PROXY" && !krwAdjustedBaseTicker(ticker));
   const refreshed = await refreshTickerSet(
-    env, directTickers, ticker => hasCompositeValuation?COMPOSITE_HISTORY_OPTIONS:historyOptionsForTicker(ticker, hasCompositeValuation),
+    env, directTickers, ticker => ['^KS11','KRW_CASH'].includes(ticker)
+      ? {...historyOptionsForTicker(ticker,false),bootstrapPrices:true}
+      : tickers.has('^KS11') && ['BIL','KRW=X','226490.KS','488770.KS'].includes(ticker)
+      ? {...COMPOSITE_HISTORY_OPTIONS,bootstrapPrices:true} : hasCompositeValuation?COMPOSITE_HISTORY_OPTIONS:
+      historyOptionsForTicker(ticker, hasCompositeValuation),
   );
   const data = refreshed.data;
   const valuationTable=hasCompositeValuation?await prepareValuation(env,data):null;
@@ -1207,8 +1273,21 @@ async function notificationBootstrap(request, env) {
   return response({seeded});
 }
 
+// Independent of notification subscriptions, KRX sessions and Telegram delivery.
+export async function refreshCreditSeries(env, now=Date.now()) {
+  const expected = expectedCompletedSession('QQQ',now);
+  const meta = JSON.parse(await env.MARKET_DATA.get('market-refresh:BAA10Y') || 'null');
+  if (meta?.expected_session === expected &&
+      (meta.latest_session >= expected || Date.parse(meta.next_refresh_at) > now)) return;
+  const prices = ticker => env.VALUATION_DATA.getByName('prices:'+ticker);
+  const equity = await prices('QQQ').refresh('QQQ',COMPOSITE_HISTORY_OPTIONS);
+  if (equity.freshness.latest_session < expected) return;
+  await prices('BAA10Y').refresh('BAA10Y',COMPOSITE_HISTORY_OPTIONS);
+}
+
 export default {
   async scheduled(_event,env,ctx) {
+    if (env.MARKET_DATA && env.VALUATION_DATA) ctx.waitUntil(refreshCreditSeries(env));
     if (!env.NOTIFICATION_JOBS || !env.MARKET_DATA) return;
     const recover=async()=>{
       let cursor;
@@ -1285,9 +1364,12 @@ export default {
     const cacheUrl = new URL(url);
     cacheUrl.searchParams.delete("runtime");
     cacheUrl.searchParams.delete("refresh");
+    if (url.searchParams.get("include_labels")==="1") cacheUrl.searchParams.set("_names","1");
     const cacheTickers = cacheUrl.searchParams.get("tickers");
     if (cacheTickers) cacheUrl.searchParams.set("tickers", cacheTickers.split(",").sort().join(","));
     if (cacheTickers) {
+      if (cacheTickers.split(",").includes("488770.KS")) cacheUrl.searchParams.set("_mmHistory", "2");
+      if (cacheTickers.split(",").includes("BIL")) cacheUrl.searchParams.set("_bilHistory", "1");
       const sessions = cacheTickers.split(",").map(ticker => ticker.trim().toUpperCase()).filter(Boolean).sort().map(
         ticker => `${ticker}:${expectedCompletedSession(ticker)}`,
       );
@@ -1332,6 +1414,7 @@ export default {
         return [ticker, {
           market: tickerMarket(ticker), expected_session: expectedSession,
           latest_session: latestSession,
+          ...(result.issue ? {issue:result.issue} : {}),
           status: result.stale ? "stale" : latestSession >= expectedSession ? "fresh" : "pending",
         }];
       }));
@@ -1339,7 +1422,7 @@ export default {
       const includeLabels = url.searchParams.get("include_labels") === "1";
       const labels = includeLabels ? await cachedTickerLabels(env, tickers) : {};
       const payload = response({
-        provider: tickers.includes("BAA10Y") ? "yahoo-finance+fred" : "yahoo-finance",
+        provider: tickers.some(t=>t==="BAA10Y"||t==="KRW_CASH") ? "yahoo-finance+fred" : "yahoo-finance",
         fetched_at: new Date().toISOString(),
         stale_tickers: staleTickers,
         price_freshness: priceFreshness,

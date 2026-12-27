@@ -26,6 +26,8 @@ export class ValuationData extends DurableObject {
   async refresh(ticker,options){
     if(!this.refreshWork)this.refreshWork=refreshNotificationTicker({...this.env,VALUATION_DATA:null},ticker,options).finally(()=>{this.refreshWork=null;});
     const result=await this.refreshWork;
+    if(options?.bootstrapPrices)return {...result,rows:result.rows.map((row,i)=>
+      i<result.rows.length-640 ? {Date:row.Date,Open:row.Open,Close:row.Close} : row)};
     // Full history remains in shared storage; ordinary evaluations transfer
     // only recent, already prepared observations across the RPC boundary.
     return {...result,rows:result.rows.slice(-640)};

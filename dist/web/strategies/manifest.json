@@ -10,9 +10,16 @@
     "buy-3dip-bil-valuation-hybrid-active",
     "qqq-valuation-warning-dip-buyer",
     "qqq-valuation-warning-dip-buyer-kodex-koact",
-    "band-7030-tdf-valuation-warning-dip-buyer-kodex-koact"
+    "band-7030-tdf-valuation-warning-dip-buyer-kodex-koact",
+    "band-7030-tdf-valuation-defense",
+    "band-7030-tdf-valuation-warning-dip-buyer",
+    "qqq-valuation-credit-guard-no-topup",
+    "qqq-valuation-credit-guard-no-topup-kodex-koact",
+    "band-7030-tdf-valuation-credit-guard-no-topup",
+    "band-7030-tdf-valuation-credit-guard-no-topup-kodex-koact",
+    "qqq-valuation-financial-credit-guard-no-topup"
   ],
-  "enabled_bundle": "enabled.85dfb00e7ca4.json",
+  "enabled_bundle": "enabled.b0d6219bb75a.json",
   "results": {
     "profit-band-tdf2050": "../results/profit-band-tdf2050.260199001a21.json.gz"
   },
@@ -297,6 +304,12 @@
       "enabled": true
     },
     {
+      "id": "qqq-guarded-reentry-buy-acceleration-kodex-koact",
+      "path": "33P_qqq_guarded_reentry_buy_acceleration_kodex_koact.yaml",
+      "version": 1,
+      "enabled": true
+    },
+    {
       "id": "band-7030-tdf-credit-guard-reentry",
       "path": "34_band_7030_tdf_credit_guard_reentry.yaml",
       "version": 1,
@@ -305,6 +318,42 @@
     {
       "id": "band-7030-tdf-credit-guard-reentry-kodex-koact",
       "path": "34P_band_7030_tdf_credit_guard_reentry_kodex_koact.yaml",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "qqq-relative-defense",
+      "path": "35_qqq_relative_defense.yaml",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "qqq-relative-defense-kodex-koact",
+      "path": "35P_qqq_relative_defense_kodex_koact.yaml",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "band-7030-tdf-relative-defense",
+      "path": "36_band_7030_tdf_relative_defense.yaml",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "band-7030-tdf-relative-defense-kodex-koact",
+      "path": "36P_band_7030_tdf_relative_defense_kodex_koact.yaml",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "k01-kospi-trend",
+      "path": "K01_kospi_trend.yaml",
+      "version": 2,
+      "enabled": true
+    },
+    {
+      "id": "k01p-kospi-kodex",
+      "path": "K01P_kospi_kodex.yaml",
       "version": 1,
       "enabled": true
     }

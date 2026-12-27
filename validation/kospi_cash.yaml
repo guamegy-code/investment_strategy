@@ -1,0 +1,57 @@
+# 연구용. KOSPI = ^KS11, KODEX = 226490.KS. 나머지는 원화 현금.
+strategy:
+  id: kospi-cash-trend
+  name: KOSPI Trend (KODEX + KRW)
+  version: 1
+  dsl_version: 1
+  enabled: false
+assets:
+  required: [KODEX]
+  observations: [KOSPI]
+  risk: [KODEX]
+variables:
+  risk_off_score: >
+    count(
+      KOSPI.close < KOSPI.ema20,
+      KOSPI.close < KOSPI.ema55,
+      KOSPI.ema20 < KOSPI.ema55,
+      KOSPI.roc5 < 0,
+      KOSPI.roc20 < 0,
+      KOSPI.ema20_slope5 < 0
+    )
+  structural_bear: >
+    variables.risk_off_score >= 5
+    and KOSPI.close < KOSPI.ema20
+    and KOSPI.ema20 < KOSPI.ema55
+    and KOSPI.ema55 < KOSPI.ema200
+    and KOSPI.roc60 < 0
+    and KOSPI.ema200_slope20 < 0
+state:
+  market_mode:
+    initial: normal
+    rules:
+      - when: variables.structural_bear
+        set: defensive
+        confirm: 2
+      - when: KOSPI.close > KOSPI.ema55 and KOSPI.roc60 > 0
+        set: normal
+        confirm: 2
+      - when: state.market_mode == 'defensive' and KOSPI.close > KOSPI.ema20 and KOSPI.roc5 > 0
+        set: cautious
+        confirm: 2
+      - when: state.market_mode == 'normal' and KOSPI.close < KOSPI.ema200 and variables.risk_off_score >= 5
+        set: cautious
+        confirm: 2
+target:
+  - when: state.market_mode == 'defensive'
+    weights:
+      KODEX: 0%
+  - when: state.market_mode == 'cautious'
+    weights:
+      KODEX: 60%
+  - weights:
+      KODEX: 100%
+rebalance:
+  - when: changed(state.market_mode)
+execution:
+  days: 1

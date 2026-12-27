@@ -14,13 +14,13 @@ function kstKey(date) {
   }).format(date);
 }
 
-function runtime({holidays = [], customClosures = "", sharedCache = new Map()} = {}) {
+function runtime({holidays = [], customClosures = "", sharedCache = new Map(), title = "임시공휴일"} = {}) {
   const holidaySet = new Set(holidays);
   let calendarReads = 0;
   const calendar = {
     getEvents(start) {
       calendarReads += 1;
-      return holidaySet.has(kstKey(start)) ? [{}] : [];
+      return holidaySet.has(kstKey(start)) ? [{getTitle: () => title}] : [];
     },
   };
   const context = vm.createContext({
@@ -56,6 +56,31 @@ function runtime({holidays = [], customClosures = "", sharedCache = new Map()} =
     calendarReads() { return calendarReads; },
   };
 }
+
+test("Christmas Eve is an observance and KRX overrides win", () => {
+  const holidays = ["2026-12-24"];
+  for (const title of ["크리스마스 이브", "Christmas Eve", "성탄절 전야"]) {
+    assert.equal(runtime({holidays,title}).call("isKrxTradingDay_('2026-12-24')"), true);
+    assert.equal(runtime({holidays,title,customClosures:holidays[0]}).call("isKrxTradingDay_('2026-12-24')"), false);
+  }
+  assert.equal(runtime({holidays:["2026-12-25"],title:"기독탄신일"}).call("isKrxTradingDay_('2026-12-25')"), false);
+});
+
+test("a Korean holiday still runs the FRED relay without sending notifications", () => {
+  const app = runtime();
+  app.call(`
+    let syncs=0, result;
+    LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})};
+    withinNotificationWindow_=()=>true;
+    enabledSubscriptions_=()=>[{strategyId:'s'}];
+    syncFredBaa10y=()=>syncs++;
+    isKrxTradingDay_=()=>false;
+    logRun_=(_n,_sent,status)=>result=status;
+    runNotificationCheck();
+  `);
+  assert.equal(app.call('syncs'), 1);
+  assert.equal(app.call('result'), 'SKIPPED_KRX_CLOSED');
+});
 
 test("notification evaluation is limited to the hour before the KRX open", () => {
   const app = runtime();

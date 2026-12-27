@@ -1,3 +1,4 @@
+import {configuredInstrumentName} from '../../data-proxy/src/instrument-names.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -7,7 +8,7 @@ const fetchSource=source.slice(source.indexOf('function latestCachedDate('),sour
 
 function runtime(reply){
   const states=new Map(),saved=new Map();let calls=0;
-  const context=vm.createContext({Map,Set,URL,Date,Promise,Array,Object,Number,String,AbortSignal,console:{warn:()=>{}},
+  const context=vm.createContext({configuredInstrumentName,Map,Set,URL,Date,Promise,Array,Object,Number,String,AbortSignal,console:{warn:()=>{}},
     proxyUrl:'https://fixture.test',addStrategyIndicators:rows=>rows,isDataProxyTicker:()=>true,indicatorTickerLabels:{},
     saveCachedPrices:async(ticker,rows)=>saved.set(ticker,rows),webDataState:(ticker,state)=>states.set(ticker,state),
     fetch:async()=>{calls++;if(reply instanceof Error)throw reply;return {ok:true,json:async()=>reply};},
@@ -16,12 +17,48 @@ function runtime(reply){
   return {context,states,saved,call:code=>vm.runInContext(code,context),calls:()=>calls};
 }
 
+test('K01 backfills cached data without relying on ETF inception',async()=>{
+  const app=runtime({data:{}}), requests=[];
+  app.context.fetch=async url=>{requests.push(url.searchParams);return {ok:true,json:async()=>({data:{}})};};
+  await app.call("fetchProxyTickerData({'^KS11':[{Date:'2004-01-02'}]},['^KS11','KRW_CASH'])");
+  assert.deepEqual(requests.map(p=>[p.get('tickers'),p.get('start')]),[['^KS11,KRW_CASH','1996-12-11']]);
+});
+
+test('K01 expands old analysis dates once and respects subsequent custom periods',()=>{
+  const inputs={'start-date':{value:'2015-08-24'},'end-date':{value:'2025-12-31'}};
+  let state={};
+  const ctx=vm.createContext({$:id=>inputs[id],uiStateKey:'ui',loadUiState:()=>state,saveUiState(){},
+    localStorage:{setItem:(_,v)=>{state=JSON.parse(v);}},
+    dashboardResults:new Map([['k01',[{signal_model:'kospi-k01-v1'},[{date:'2007-05-31'},{date:'2026-12-24'}]]]])});
+  vm.runInContext(source.slice(source.indexOf('const DEFAULT_WEB_START_DATE='),source.indexOf('const periodAwareRunDashboard=')),ctx);
+  ctx.populateAnalysisPeriod();
+  assert.equal(inputs['start-date'].value,'2007-05-31');
+  assert.equal(inputs['end-date'].value,'2026-12-24');
+  inputs['start-date'].value='2022-01-03';
+  ctx.populateAnalysisPeriod();
+  assert.equal(inputs['start-date'].value,'2022-01-03');
+  ctx.populateAnalysisPeriod(true);
+  assert.equal(inputs['start-date'].value,'2007-05-31');
+});
+
 test('HTTP success with stale prices remains stale and is eligible for a second attempt',async()=>{
   const app=runtime({data:{QQQ:[{date:'2026-10-28',open:1,high:1,low:1,close:1,volume:1}]},price_freshness:{QQQ:{status:'pending',expected_session:'2026-11-02'}}});
   await app.call("fetchProxyTickerData({},['QQQ'])");
   assert.equal(app.states.get('QQQ').status,'stale');
   assert.equal(app.states.get('QQQ').latest,'2026-10-28');
   await app.call("fetchProxyTickerData({},['QQQ'])");assert.equal(app.calls(),2);
+});
+
+test('BAA10Y distinguishes a FRED error from an unpublished observation',async()=>{
+  for(const status of ['stale','pending']){
+    const app=runtime({data:{BAA10Y:[{date:'2026-12-22',close:1.56}]},price_freshness:{
+      BAA10Y:{status,expected_session:'2026-12-24',issue:{kind:'fred_http',status:520}}
+    }});
+    await app.call("fetchProxyTickerData({},['BAA10Y'])");
+    const row=app.states.get('BAA10Y');
+    assert.equal(row.status,status==='stale'?'failed':'stale');
+    assert.match(row.error,status==='stale'?/FRED 수집 오류.*520/:/갱신을 기다리고/);
+  }
 });
 
 test('a failed refresh preserves usable cached data and exposes the failure state',async()=>{

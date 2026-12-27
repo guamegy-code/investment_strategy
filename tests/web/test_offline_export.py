@@ -409,6 +409,24 @@ class OfflineExportTests(unittest.TestCase):
             self.assertIn("researchDatePickerBound", document)
             self.assertNotIn("<script src=", document)
 
+    def test_numbered_strategies_precede_their_product_in_both_lists(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            strategies = root / "strategies"
+            strategies.mkdir()
+            for name in ["35P", "33P", "8", "35", "33"]:
+                (strategies / f"{name}_test.yaml").write_text(
+                    f"strategy:\n  id: s{name}\n  name: S{name}\n  version: 1\n",
+                    encoding="utf-8",
+                )
+            export_static_site(root / "site", strategy_dir=strategies)
+            out = root / "site" / "strategies"
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            bundle = json.loads((out / manifest["enabled_bundle"]).read_text(encoding="utf-8"))
+            expected = ["s8", "s33", "s33P", "s35", "s35P"]
+            self.assertEqual([row["id"] for row in manifest["strategies"]], expected)
+            self.assertEqual([row["strategy"]["id"] for row in bundle], expected)
+
     def test_static_site_uses_manifest_and_excludes_market_data(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

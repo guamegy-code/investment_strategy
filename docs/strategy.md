@@ -1,5 +1,54 @@
 # YAML 전략 안내
 
+## 코스피 전략 K01과 K01P
+
+코스피 전략은 K01, K02 순으로 번호를 붙이고 국내 상품형은 같은 번호 뒤에 P를 붙인다.
+기존 연구 번호는 실험 재현을 위해 유지한다. K01의 신호는 연구 K96, K01P의 상품 구성은 연구 K104에 해당한다.
+
+| 구분 | 주식 | 방어 자산 | 가격 신호 |
+| --- | --- | --- | --- |
+| K01 기준형 | 코스피 종합지수 (^KS11) | 원화 단기금리 지수 (KRW_CASH) | 코스피 종가 |
+| K01P 국내 상품형 | KODEX 코스피 (226490) | KODEX 머니마켓액티브 (488770) | 코스피 종가 |
+
+두 전략은 종가로 주식 목표 비중을 결정하고 나머지를 방어 자산에 배정한다. 목표가 바뀌면
+다음 거래일 시가에 한 번에 조정한다. K01 v2는 BIL과 환율을 사용하지 않는다.
+K01P는 국내 두 상품의 수정주가로 평가하며 미국 휴장일에도 한국 거래일에 맞춰 계산한다.
+
+### 원화 단기금리 지수
+
+KRW_CASH는 [OECD 한국 3개월 은행 간 금리](https://fred.stlouisfed.org/series/IR3TIB01KRM156N)를
+사용해 만든 비교용 가상 지수다. 실제 ETF 수익률과는 다르다. 1991년 1월부터 2026년 11월까지
+431개월의 관측값을 확인했다. 1991년 3월 1일을 100으로 두고 매일 전날 잔액에
+`1 + 연금리(%) / 36500`을 곱한다. 주말과 휴일에 쌓인 이자도 반영한다.
+월별 금리는 두 달 뒤 첫날부터 적용한다. 예를 들어 10월 금리는 12월 1일부터 발생하는 이자에 쓴다.
+이 방식은 공표 시차를 고려한 가정이며 과거의 모든 발표 시점과 사후 수정 이력을 복원하지는 않는다.
+추가 관측값은 필요할 때 Worker가 FRED에서 순서대로 받아 저장한다. 누락 시 임의로 연장하지 않는다.
+
+### 신호 규칙
+
+공통 구현은 `data-proxy/src/kospi.js`의 `kospi-k01-v1`이다. 웹을 빌드할 때 같은 코드를 포함한다.
+1996년 12월 11일부터 지표를 준비하고 종가 253개가 쌓인 1997년 12월 23일부터 K01을 평가한다.
+첫 매매는 다음 거래일 시가에 이뤄진다.
+기존 연구의 시작일인 2015년 8월 24일에도 이전 신호를 이어서 사용한다.
+분석 화면의 **전체 기간**은 선택된 전략 중 가장 이른 시작일부터 가장 늦은 종료일까지 표시한다.
+
+1. 200일 지수이동평균이 20거래일 전보다 높으면 55일 지수이동평균의 하단 폭을 3%로 둔다.
+   그 외에는 일간 수익률의 20일 표준편차에 2.5를 곱하고 1.5~6%로 제한한다.
+   두 규칙은 고점과 보유 비중을 따로 기록한다.
+2. 하단 이탈 시 전량 방어하고 55일 지수이동평균을 3% 넘어서면 전량 복귀한다.
+   중간에 반등과 추세 회복이 확인되면 이탈 시 기록한 120일 고점에서 10%, 20%, 32.5% 내린 수준에 따라
+   3분의 1씩 복귀할 수 있다.
+3. 최근 20일 내 급락 후 반등에는 주식 비중 하한을, 급등 후 변동성 확대에는 상한을 적용한다.
+   변동성이 높은 구간에서는 재진입을 하루 미루고 저변동 구간에서 변동성이 급증하면 비중을 80%로 제한한다.
+
+### 검증
+
+기존 코스피 연구 데이터를 준비한 뒤 `python validation/kospi_k01.py`를 실행한다.
+검증용 시세를 다시 받으려면 `--refresh`를 붙인다. 2026년 12월 24일까지 7,142일의 K96 신호와
+웹 및 알림 계산을 대조했다. K01P의 상품 공통 기간은 2024년 8월 6일부터 577거래일이다.
+같은 기간과 체결 비용으로 계산한 K01P의 연복리수익률과 최대낙폭은 53.12%, −13.01%,
+KODEX 코스피 단순 보유는 39.10%, −48.04%다. 이 기간은 전략 개발에도 사용했다.
+
 여러 전략의 목록 노출을 한곳에서 관리하려면 [전략 목록 노출 설정](strategy-visibility.md)을 참고하세요.
 
 이 문서는 `strategies/`의 YAML 파일을 사람이 읽기 쉽게 정리한 안내서입니다. 실행 규칙의
@@ -70,6 +119,8 @@
 | `33_qqq_guarded_reentry_buy_acceleration.yaml` | `qqq-guarded-reentry-buy-acceleration` | 예 | 32의 방어 유지 + 제한 재진입·회복 확인 가속 |
 | `34_band_7030_tdf_credit_guard_reentry.yaml` | `band-7030-tdf-credit-guard-reentry` | 예 | 31의 방어 유지 + 퇴직연금 제한 재진입 |
 | `34P_band_7030_tdf_credit_guard_reentry_kodex_koact.yaml` | `band-7030-tdf-credit-guard-reentry-kodex-koact` | 예 | 34의 QQQ·TDF·BIL을 31P와 같은 국내 상품에 매핑 |
+| `35_qqq_relative_defense.yaml` | `qqq-relative-defense` | 예 | 33에 상대약세 방어 추가, 방어 중 QQQ 상한 60% |
+| `36_band_7030_tdf_relative_defense.yaml` | `band-7030-tdf-relative-defense` | 예 | 34에 상대약세 방어 추가, 방어 중 QQQ 상한 40% |
 
 다음 파일들은 독립 규칙이 아니라 `source` 전략의 신호·상태·리밸런싱·알림 규칙을 그대로 사용해 실제
 상품만 바꾸는 매핑입니다. 자세한 매핑은 [국내 상품 매핑](#국내-상품-매핑)에 있습니다.
@@ -91,7 +142,10 @@
 | `29P_band_7030_tdf_valuation_warning_dip_buyer_kodex_koact.yaml` | `band-7030-tdf-valuation-warning-dip-buyer-kodex-koact` | `band-7030-tdf-valuation-warning-dip-buyer` | 예 |
 | `30P_qqq_valuation_credit_guard_no_topup_kodex_koact.yaml` | `qqq-valuation-credit-guard-no-topup-kodex-koact` | `qqq-valuation-credit-guard-no-topup` | 예 |
 | `31P_band_7030_tdf_valuation_credit_guard_no_topup_kodex_koact.yaml` | `band-7030-tdf-valuation-credit-guard-no-topup-kodex-koact` | `band-7030-tdf-valuation-credit-guard-no-topup` | 예 |
+| `33P_qqq_guarded_reentry_buy_acceleration_kodex_koact.yaml` | `qqq-guarded-reentry-buy-acceleration-kodex-koact` | `qqq-guarded-reentry-buy-acceleration` | 예 |
 | `34P_band_7030_tdf_credit_guard_reentry_kodex_koact.yaml` | `band-7030-tdf-credit-guard-reentry-kodex-koact` | `band-7030-tdf-credit-guard-reentry` | 예 |
+| `35P_qqq_relative_defense_kodex_koact.yaml` | `qqq-relative-defense-kodex-koact` | `qqq-relative-defense` | 예 |
+| `36P_band_7030_tdf_relative_defense_kodex_koact.yaml` | `band-7030-tdf-relative-defense-kodex-koact` | `band-7030-tdf-relative-defense` | 예 |
 
 ## 공통 용어와 상태 전이
 
@@ -408,6 +462,21 @@ TDF 목표와 QQQ 목표 상한 70%를 보존하며 모든 기존 강제 방어�
 31·31P는 기존 version 2를 유지하며, 34P는 31P와 같은 상품을 사용해 34번을 따른다.
 33번의 회복 확인 가속은 퇴직연금 성과가 나빠져 제외했다.
 [분리 비교와 채택 근거](research/strategy31-reentry-review-2026-10-29.md).
+
+### 35·35P와 36·36P — 상대약세 방어
+
+35는 33의 개인연금 규칙을, 36은 34의 퇴직연금 규칙을 유지한다. QQQ 종가가 EMA200을
+밑돌고 SPY 대비 20일 상대수익률이 −5% 이하이면 신용 악화 확인 없이 방어한다.
+QQQ가 EMA200보다 높고 5일 수익률이 양수인 날이 이틀 연속이면 해제한다.
+진입·해제 시 리밸런싱하고 방어 중에는 재진입을 반영한 기존 목표가 더 낮으면 그대로 따른다.
+
+| 상한 적용 시 | 나스닥 | TDF | 단기자금 |
+|---|---:|---:|---:|
+| 35·35P | 60% | 0% | 40% |
+| 36·36P | 40% | 30% | 30% |
+
+35P와 36P의 나스닥 배분은 379810과 0015B0에 절반씩, 단기자금은 488770에 매핑한다.
+36P는 TDF에 434060을 사용한다. [상대약세 방어 검증](research/relative-defense-2026-12-26.md).
 
 ## VXUS 수익 밴드 계열
 
