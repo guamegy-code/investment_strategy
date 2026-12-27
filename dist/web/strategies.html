@@ -1,0 +1,67 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>?? ??</title>
+<style>
+body{margin:auto;max-width:780px;padding:20px;background:#f5f7fb;color:#182433;font:15px system-ui}
+header{position:sticky;top:0;background:#f5f7fb;padding:12px 0}
+div{display:flex;gap:12px;align-items:center}
+input[type=search],label{box-sizing:border-box;width:100%;padding:14px;background:white;border:1px solid #dde3eb;border-radius:8px;font:inherit}
+label[hidden]{display:none}label{display:flex;gap:12px;margin:6px 0;cursor:pointer;overflow-wrap:anywhere}
+label:has(:checked){background:#edf5ff;border-color:#206bc4}
+input{accent-color:#206bc4}button{margin-left:auto;background:#206bc4;color:white;border:none;border-radius:6px;padding:12px 18px;font:inherit}
+button:disabled{opacity:.5}small{display:block;color:#637389;margin-top:5px}
+</style>
+<header><div><h2>?? ??</h2><a href="./">??</a><button disabled>??</button></div>
+<input type="search" placeholder="?? ?? ?? ID ??" aria-label="?? ??">
+<p role="status">??? ???? ??</p></header><main></main>
+<script>
+const key='investment-strategy:ui-state';
+const read=()=>JSON.parse(localStorage.getItem(key)||'{}');
+const statusLine=document.querySelector('p'), apply=document.querySelector('button');
+const search=document.querySelector('input'), list=document.querySelector('main');
+async function start(){
+  const response=await fetch('strategies/manifest.json');
+  if(!response.ok)throw Error('?? ??? ???? ?????.');
+  const manifest=await response.json(), state=read();
+  const choices=new Map(manifest.strategies.map(item=>[item.id,item.name||item.id]));
+  for(const {strategy} of state.importedDefinitions||[])choices.set(strategy.id,strategy.name);
+  const selected=new Set((state.buttonIds||state.strategyIds||[]).filter(id=>choices.has(id)));
+  const rows=[];
+  function refresh(){
+    const query=search.value.trim().toLowerCase();
+    let count=0;
+    for(const row of rows){
+      row.hidden=!row.textContent.toLowerCase().includes(query);
+      if(!row.hidden)count++;
+    }
+    statusLine.textContent=selected.size+'? ?? ? ?? ?? '+count+'?';
+    apply.disabled=!selected.size;
+  }
+  for(const [id,name] of choices){
+    const row=document.createElement('label'), box=document.createElement('input');
+    box.type='checkbox';
+    box.checked=selected.has(id);
+    box.onchange=()=>{
+      if(box.checked)selected.add(id);
+      else selected.delete(id);
+      refresh();
+    };
+    const title=document.createElement('span'), code=document.createElement('small');
+    title.textContent=name;
+    code.textContent=id;
+    title.append(code);
+    row.append(box,title);
+    rows.push(row);
+  }
+  list.replaceChildren(...rows);
+  search.oninput=refresh;
+  refresh();
+  apply.onclick=()=>{
+    try{
+      const ids=[...selected];
+      localStorage.setItem(key,JSON.stringify({...read(),buttonIds:ids,strategyIds:ids,knownStrategyIds:ids}));
+      location.replace('./');
+    }catch{statusLine.textContent='???? ?? ??? ??? ???.'}
+  };
+}
+start().catch(error=>statusLine.textContent=error.message);
+</script></html>

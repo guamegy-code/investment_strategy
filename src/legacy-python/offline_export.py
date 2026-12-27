@@ -404,6 +404,7 @@ def export_static_site(
         manifest.append({
             "id": strategy_id,
             "path": path.name,
+            "name": metadata.get("name") or strategy_id,
             "version": metadata.get("version"),
             "enabled": metadata.get("enabled", True) is not False,
         })
@@ -561,6 +562,7 @@ def export_static_site(
             f'<script defer src="./assets/{runtime_name}"></script>',
         )
     )
+    shutil.copy2(WEB_SOURCE_DIR / "strategies.html", output_dir / "strategies.html")
     index = output_dir / "index.html"
     index.write_text(document, encoding="utf-8")
     (output_dir / "_headers").write_text(

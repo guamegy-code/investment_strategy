@@ -516,7 +516,7 @@ setupDashboard=async function(){
   saveUiState();
 };
 const importReadyDashboardSetup=setupDashboard;
-setupDashboard=async function(){await importReadyDashboardSetup();$('import').onchange=async event=>{try{const def=parseYaml(await event.target.files[0].text());if(!def?.strategy?.id)throw Error('strategy.id가 필요합니다.');def.strategy.enabled=true;definitions=definitions.filter(item=>item.strategy.id!==def.strategy.id);definitions.push(def);const state=loadUiState(),imported=(state.importedDefinitions||[]).filter(item=>item?.strategy?.id!==def.strategy.id);localStorage.setItem(uiStateKey,JSON.stringify({...state,importedDefinitions:[...imported,def]}));await setupDashboard();$('status').textContent='YAML 전략을 비교 목록에 추가했습니다.';}catch(error){$('status').textContent=`YAML 오류: ${error.message}`;}finally{event.target.value='';}};};
+setupDashboard=async function(){await importReadyDashboardSetup();$('import').onchange=async event=>{try{const def=parseYaml(await event.target.files[0].text());if(!def?.strategy?.id)throw Error('strategy.id가 필요합니다.');def.strategy.enabled=true;definitions=definitions.filter(item=>item.strategy.id!==def.strategy.id);definitions.push(def);const state=loadUiState(),imported=(state.importedDefinitions||[]).filter(item=>item?.strategy?.id!==def.strategy.id);localStorage.setItem(uiStateKey,JSON.stringify({...state,buttonIds:state.buttonIds?[...new Set([...state.buttonIds,def.strategy.id])]:undefined,importedDefinitions:[...imported,def]}));await setupDashboard();$('status').textContent='YAML 전략을 비교 목록에 추가했습니다.';}catch(error){$('status').textContent=`YAML 오류: ${error.message}`;}finally{event.target.value='';}};};
 const statefulIndicatorControls=setupIndicatorControls;
 setupIndicatorControls=function(){const state=loadUiState(),type=$('indicator-type');if(state.indicatorType&&[...type.options].some(option=>option.value===state.indicatorType))type.value=state.indicatorType;statefulIndicatorControls();const strategy=$('indicator-strategy');if(Object.hasOwn(state,'indicatorStrategy')&&[...strategy.options].some(option=>option.value===state.indicatorStrategy))strategy.value=state.indicatorStrategy;if(state.indicatorStart)$('indicator-start-date').value=state.indicatorStart;if(state.indicatorEnd)$('indicator-end-date').value=state.indicatorEnd;if(Array.isArray(state.indicatorOverlays))for(const input of $('indicator-overlays').querySelectorAll('input'))input.checked=state.indicatorOverlays.includes(input.value);strategy.onchange=async()=>{saveUiState();await renderIndicators();};for(const input of [$('indicator-start-date'),$('indicator-end-date'),$('indicator-overlays')])input.addEventListener('change',saveUiState,true);$('indicator-panel-tabs').addEventListener('click',()=>setTimeout(saveUiState));$('indicator-matrix').addEventListener('change',()=>setTimeout(saveUiState));};
 const viewRestoringDashboardSetup=setupDashboard;
@@ -1125,7 +1125,7 @@ setupDashboard=async function(){
       validateStrategy(def,nextDefinitions);
       definitions=nextDefinitions;
       const state=loadUiState(),imported=(state.importedDefinitions||[]).map(migrateStrategyDefinition).filter(item=>item?.strategy?.id!==def.strategy.id);
-      localStorage.setItem(uiStateKey,JSON.stringify({...state,importedDefinitions:[...imported,def]}));
+      localStorage.setItem(uiStateKey,JSON.stringify({...state,buttonIds:state.buttonIds?[...new Set([...state.buttonIds,def.strategy.id])]:undefined,importedDefinitions:[...imported,def]}));
       await setupDashboard();
       $('status').textContent='전략을 가져왔습니다. 필요한 시세와 지표는 자동으로 준비됩니다.';
     }catch(error){$('status').textContent=`YAML 오류: ${error.message}`;}
@@ -1181,11 +1181,46 @@ async function loadHostedStrategies(){
     if(hiddenStrategyIds.has(definition?.strategy?.id))definition.strategy.enabled=false;
   }
   const state=loadUiState();
+  const link=document.createElement('a');
+  link.href='strategies.html';
+  link.className='btn btn-outline-primary';
+  link.textContent='?? ??';
+  $('strategy-list').after(link);
+  if(Array.isArray(state.buttonIds)){
+    const buttons=new Set(state.buttonIds);
+    const available=new Map(loaded.map(def=>[def.strategy.id,def]));
+    const catalog=new Map(entries.map(entry=>[entry.id,entry]));
+    const requested=new Set(available.keys());
+    const missing=[];
+    function enqueue(id){
+      if(!requested.has(id)&&catalog.has(id)){
+        requested.add(id);
+        missing.push(catalog.get(id));
+      }
+    }
+    for(const id of buttons)enqueue(id);
+    async function loadNext(){
+      while(missing.length){
+        const entry=missing.shift();
+        const response=await fetch(new URL(entry.path,manifestUrl));
+        if(!response.ok)throw Error(entry.path+' ?? ??');
+        const def=parseYaml(await response.text());
+        def._yaml_file=entry.path;
+        available.set(entry.id,def);
+        enqueue(def.source);
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(4,missing.length)},loadNext));
+    loaded=entries.map(entry=>available.get(entry.id)).filter(Boolean);
+    for(const def of loaded)def.strategy.enabled=buttons.has(def.strategy.id);
+    for(const id of buttons)hiddenStrategyIds.delete(id);
+  }
   const imported=(state.importedDefinitions||[])
     .map(migrateStrategyDefinition)
     .filter(definition=>definition?.strategy?.id)
     .filter(definition=>!hiddenStrategyIds.has(definition.strategy.id))
     .filter(definition=>{
+      if(state.buttonIds&&!state.buttonIds.includes(definition.strategy.id))return false;
       const hosted=loaded.find(item=>item?.strategy?.id===definition.strategy.id);
       return hosted?.strategy?.enabled!==false;
     });

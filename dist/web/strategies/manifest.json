@@ -31,331 +31,386 @@
       "id": "allocation",
       "path": "01_allocation.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Allocation"
     },
     {
       "id": "allocation-vxus",
       "path": "02_allocation_vxus.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Allocation VXUS"
     },
     {
       "id": "profit-band",
       "path": "03_profit_band.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band"
     },
     {
       "id": "profit-band-vxus",
       "path": "04_profit_band_vxus.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band VXUS"
     },
     {
       "id": "koact-nasdaq",
       "path": "04P_koact_nasdaq.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "KOACT (QQQ)"
     },
     {
       "id": "kodex-nasdaq",
       "path": "04P_kodex_nasdaq.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "KODEX (QQQ)"
     },
     {
       "id": "nasdaq-mix",
       "path": "04P_nasdaq_mix.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Nasdaq Mix"
     },
     {
       "id": "time-nasdaq",
       "path": "04P_time_nasdaq.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "TIME (QQQ)"
     },
     {
       "id": "profit-band-vxus-v2",
       "path": "05_profit_band_vxus_v2.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band VXUS V2"
     },
     {
       "id": "time-vxus-tdf2050",
       "path": "05P_profit_band_time_tdf2050.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band TIME + KODEX TDF2050 (VXUS)"
     },
     {
       "id": "profit-band-tdf2050",
       "path": "06_profit_band_tdf2050.yaml",
       "version": 9,
-      "enabled": true
+      "enabled": true,
+      "name": "Profit Band TDF 2050"
     },
     {
       "id": "time-tdf2050-profit-band",
       "path": "06P_profit_band_time_tdf2050.yaml",
       "version": 2,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band TIME + KODEX TDF2050"
     },
     {
       "id": "band-7030",
       "path": "07_band_7030_bnd.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 Band"
     },
     {
       "id": "band-7030-tdf",
       "path": "08_band_7030_tdf.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 TDF"
     },
     {
       "id": "nasdaq-tdf2050-7030",
       "path": "08P_band_7030_nasdaq_tdf2050.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "TIME Nasdaq + KODEX TDF 2050 70/30"
     },
     {
       "id": "static-7030",
       "path": "09_static_7030.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Static 70/30"
     },
     {
       "id": "trend-band-defense",
       "path": "10_trend_band_defense.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Trend Band Defense"
     },
     {
       "id": "profit-band-tdf2050-gate-spy",
       "path": "12_profit_band_tdf2050_gate_spy.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band TDF 2050 Gate SPY"
     },
     {
       "id": "profit-band-tdf2050-gate-spy-tdf100",
       "path": "13_profit_band_tdf2050_gate_spy_tdf100.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band TDF 2050 Gate SPY TDF 100"
     },
     {
       "id": "profit-band-tdf2050-gate-spy-tdf100-no-bnd",
       "path": "14_profit_band_tdf2050_gate_spy_tdf100_no_bnd.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Profit Band TDF 2050 Gate SPY TDF 100 No BND"
     },
     {
       "id": "band-7030-tdf-state-bil",
       "path": "15_band_7030_tdf_state_bil.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 TDF State BIL"
     },
     {
       "id": "state-conditioned-cross-asset-rotation",
       "path": "16_state_conditioned_cross_asset_rotation.yaml",
       "version": 7,
-      "enabled": false
+      "enabled": false,
+      "name": "State-conditioned cross-asset rotation"
     },
     {
       "id": "band-7030-tdf-state-bil-gld-overlay",
       "path": "17_band_7030_tdf_state_bil_gld_overlay.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "70/30 TDF State BIL + GLD Relative Strength"
     },
     {
       "id": "buy-3dip-bil",
       "path": "19_buy_3dip_buyer.yaml",
       "version": 8,
-      "enabled": true
+      "enabled": true,
+      "name": "Buy 3 Dip 70-30 (a-b-c-d) [BIL]"
     },
     {
       "id": "buy-3dip-tdf",
       "path": "19P_buy_3dip_buyer_tdf.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Buy 3 Dip 70-30 (a-b-c-d) [TDF]"
     },
     {
       "id": "buy-3dip-bil-optimized",
       "path": "20_buy_3dip_buyer_optimized.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "Buy 3 Dip Optimized 70-30 (a-b-c-d) [BIL]"
     },
     {
       "id": "buy-3dip-bil-delayed-recovery",
       "path": "21_buy_3dip_buyer_delayed_recovery.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "Buy 3 Dip Delayed Recovery 70-30 (a-b-c-d) [BIL]"
     },
     {
       "id": "buy-3dip-bil-composite-valuation",
       "path": "22_buy_3dip_composite_valuation.yaml",
       "version": 2,
-      "enabled": false
+      "enabled": false,
+      "name": "Buy 3 Dip Composite Valuation 70-30 (a-b-c-d) [BIL]"
     },
     {
       "id": "qqq-structural-defense-balanced",
       "path": "23_qqq_structural_defense_balanced.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "QQQ Structural Defense Balanced (23B) [BIL]"
     },
     {
       "id": "qqq-valuation-breakdown-defense",
       "path": "24_qqq_valuation_breakdown_defense.yaml",
       "version": 1,
-      "enabled": false
+      "enabled": false,
+      "name": "QQQ Valuation Breakdown Defense (24) [BIL]"
     },
     {
       "id": "qqq-valuation-breakdown-balanced",
       "path": "25_qqq_valuation_breakdown_balanced.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "QQQ Valuation Breakdown Balanced (25) [BIL]"
     },
     {
       "id": "qqq-valuation-breakdown-balanced-kodex-koact",
       "path": "25P_qqq_valuation_breakdown_balanced_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[개인] QQQ Valuation Defence"
     },
     {
       "id": "band-7030-tdf-valuation-defense",
       "path": "26_band_7030_tdf_valuation_defense.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 TDF Valuation Defense (26) [BIL]"
     },
     {
       "id": "band-7030-tdf-valuation-defense-kodex-koact",
       "path": "26P_band_7030_tdf_valuation_defense_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[퇴직] QQQ/TDF Valuation Defense"
     },
     {
       "id": "buy-3dip-bil-valuation-hybrid-80-98-99-100",
       "path": "27_buy_3dip_valuation_defense_80_98_99_100.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "Buy 3 Dip Delayed + Defense 80-98-99-100 (27) [BIL]"
     },
     {
       "id": "buy-3dip-bil-valuation-hybrid-active",
       "path": "27P_buy_3dip_80_98_99_100_active.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[개인] TIME_ACTIVE 3dip Hybrid (27)"
     },
     {
       "id": "qqq-valuation-warning-dip-buyer",
       "path": "28_qqq_valuation_warning_dip_buyer.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "QQQ Valuation Warning Dip Buyer (28) [BIL]"
     },
     {
       "id": "qqq-valuation-warning-dip-buyer-kodex-koact",
       "path": "28P_qqq_valuation_warning_dip_buyer_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[개인] QQQ Valuation Warning Dip Buyer"
     },
     {
       "id": "band-7030-tdf-valuation-warning-dip-buyer",
       "path": "29_band_7030_tdf_valuation_warning_dip_buyer.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 TDF Valuation Warning Dip Buyer (29) [BIL]"
     },
     {
       "id": "band-7030-tdf-valuation-warning-dip-buyer-kodex-koact",
       "path": "29P_band_7030_tdf_valuation_warning_dip_buyer_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[퇴직] QQQ/TDF Valuation Warning Dip Buyer"
     },
     {
       "id": "qqq-valuation-credit-guard-no-topup",
       "path": "30_qqq_valuation_credit_guard_no_topup.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "QQQ Valuation Credit Guard No Top-up (30) [BIL]"
     },
     {
       "id": "qqq-valuation-credit-guard-no-topup-kodex-koact",
       "path": "30P_qqq_valuation_credit_guard_no_topup_kodex_koact.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "[개인] QQQ Valuation Credit Guard No Top-up"
     },
     {
       "id": "band-7030-tdf-valuation-credit-guard-no-topup",
       "path": "31_band_7030_tdf_valuation_credit_guard_no_topup.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 TDF Valuation Credit Guard No Top-up (31) [BIL]"
     },
     {
       "id": "band-7030-tdf-valuation-credit-guard-no-topup-kodex-koact",
       "path": "31P_band_7030_tdf_valuation_credit_guard_no_topup_kodex_koact.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "[퇴직] QQQ/TDF Valuation Credit Guard No Top-up"
     },
     {
       "id": "qqq-valuation-financial-credit-guard-no-topup",
       "path": "32_qqq_valuation_financial_credit_guard_no_topup.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "QQQ Financial Credit Guard No Top-up (32) [BIL]"
     },
     {
       "id": "qqq-guarded-reentry-buy-acceleration",
       "path": "33_qqq_guarded_reentry_buy_acceleration.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "QQQ Guarded Reentry Buy Acceleration (33) [BIL]"
     },
     {
       "id": "qqq-guarded-reentry-buy-acceleration-kodex-koact",
       "path": "33P_qqq_guarded_reentry_buy_acceleration_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[개인] QQQ Guarded Reentry Buy Acceleration (33P)"
     },
     {
       "id": "band-7030-tdf-credit-guard-reentry",
       "path": "34_band_7030_tdf_credit_guard_reentry.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 TDF Credit Guard Reentry (34) [BIL]"
     },
     {
       "id": "band-7030-tdf-credit-guard-reentry-kodex-koact",
       "path": "34P_band_7030_tdf_credit_guard_reentry_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[퇴직] QQQ/TDF Credit Guard Reentry (34P)"
     },
     {
       "id": "qqq-relative-defense",
       "path": "35_qqq_relative_defense.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "QQQ Relative Defense (35) [BIL]"
     },
     {
       "id": "qqq-relative-defense-kodex-koact",
       "path": "35P_qqq_relative_defense_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[개인] QQQ Relative Defense (35P)"
     },
     {
       "id": "band-7030-tdf-relative-defense",
       "path": "36_band_7030_tdf_relative_defense.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "70/30 TDF Relative Defense (36) [BIL]"
     },
     {
       "id": "band-7030-tdf-relative-defense-kodex-koact",
       "path": "36P_band_7030_tdf_relative_defense_kodex_koact.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "[퇴직] 70/30 TDF Relative Defense (36P)"
     },
     {
       "id": "k01-kospi-trend",
       "path": "K01_kospi_trend.yaml",
       "version": 2,
-      "enabled": true
+      "enabled": true,
+      "name": "K01 · KOSPI 추세 방어 [원화 단기금리]"
     },
     {
       "id": "k01p-kospi-kodex",
       "path": "K01P_kospi_kodex.yaml",
       "version": 1,
-      "enabled": true
+      "enabled": true,
+      "name": "K01P · KOSPI 추세 방어 [KODEX 코스피·머니마켓]"
     }
   ]
 }
