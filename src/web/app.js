@@ -1194,7 +1194,7 @@ async function loadHostedStrategies(){
   const updateCount=()=>{count.textContent=$('strategy-list').querySelectorAll('input:checked').length+'개';};
   new MutationObserver(updateCount).observe($('strategy-list'),{childList:true,subtree:true,attributes:true});
   $('strategy-list').addEventListener('change',updateCount);
-  actions.before($('reset'));
+  // Reset is part of the analysis period heading.
   link.className='btn btn-primary';
   actions.prepend(link);
   control.prepend(heading);
