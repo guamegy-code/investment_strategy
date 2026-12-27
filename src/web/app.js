@@ -1184,8 +1184,22 @@ async function loadHostedStrategies(){
   const link=document.createElement('a');
   link.href='strategies.html';
   link.className='btn btn-outline-primary';
-  link.textContent='?? ??';
-  $('strategy-list').after(link);
+  link.textContent='전략 선택';
+  const actions=$('import').closest('.offline-toolbar-actions');
+  const control=$('strategy-list').closest('.research-strategy-control');
+  const heading=document.createElement('div');
+  heading.className='strategy-heading';
+  const count=document.createElement('span');
+  count.className='picker-count';
+  const updateCount=()=>{count.textContent=$('strategy-list').querySelectorAll('input:checked').length+'개';};
+  new MutationObserver(updateCount).observe($('strategy-list'),{childList:true,subtree:true,attributes:true});
+  $('strategy-list').addEventListener('change',updateCount);
+  actions.before($('reset'));
+  link.className='btn btn-primary';
+  actions.prepend(link);
+  control.prepend(heading);
+  heading.append(control.querySelector('.form-label'),count,actions);
+  updateCount();
   if(Array.isArray(state.buttonIds)){
     const buttons=new Set(state.buttonIds);
     const available=new Map(loaded.map(def=>[def.strategy.id,def]));
@@ -1203,7 +1217,7 @@ async function loadHostedStrategies(){
       while(missing.length){
         const entry=missing.shift();
         const response=await fetch(new URL(entry.path,manifestUrl));
-        if(!response.ok)throw Error(entry.path+' ?? ??');
+        if(!response.ok)throw Error(entry.path+' 불러오기 실패');
         const def=parseYaml(await response.text());
         def._yaml_file=entry.path;
         available.set(entry.id,def);
