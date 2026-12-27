@@ -1,4 +1,4 @@
-/** K01, K02 and K03. Keep this function self-contained for the browser's calculation worker.
+/** K01 through K04. Keep this function self-contained for the browser's calculation worker.
  * All state advances on KRX closes, including dates missing from product quotes.
  */
 export function kospiSessions(data, tickers, memory = {}) {
@@ -101,26 +101,47 @@ export function kospiSessions(data, tickers, memory = {}) {
     // K98 uses the K84 target when EMA200 is flat or falling.
     const k02 = rising ? k01 : target;
 
-    // K03-C: consume a dip even when the five-day shock vetoes the buy.
-    // Each timer includes the signal close. Count index sessions only.
-    const k = state.k03 ??= {armed:true, lock:0, dip:0, recovery:0};
-    if (gap > -.02) k.armed = true;
-    if (!k.lock && k.armed && gap <= -.04 && vol < .015) {
-      k.armed = false;
-      k.lock = 20;
-      k.dip = change(5) > -.06 ? 20 : 0;
+    // Each dip lock includes its signal close even if a shock vetoes entry.
+    function dip(k, duration) {
+      if (gap > -.02) k.armed = true;
+      if (!k.lock && k.armed && gap <= -.04 && vol < .015) {
+        k.armed = false;
+        k.lock = duration;
+        k.dip = change(5) > -.06 ? duration : 0;
+      }
+      if (vol >= .0175) k.dip = 0;
+      const adjusted = k.dip ? 1 : k02;
+      if (k.lock) k.lock--;
+      if (k.dip) k.dip--;
+      return adjusted;
     }
-    if (vol >= .0175) k.dip = 0;
-    const adjusted = k.dip ? 1 : k02;
-    // Compare consecutive pre-override weights, not the final K03 weights.
-    if (k.prior < .5 && adjusted >= .5 && vol >= .025) k.recovery = 20;
-    if (gap < -.03 || adjusted === 0) k.recovery = 0;
-    k.prior = adjusted;
-    const k03 = k.recovery ? 1 : adjusted;
-    if (k.lock) k.lock--;
-    if (k.dip) k.dip--;
-    if (k.recovery) k.recovery--;
-    return {k01, k02, k03};
+    function recover(k, adjusted) {
+      if (k.prior < .5 && adjusted >= .5 && vol >= .025) k.recovery = 20;
+      if (gap < -.03 || adjusted === 0) k.recovery = 0;
+      k.prior = adjusted;
+      const weight = k.recovery ? 1 : adjusted;
+      if (k.recovery) k.recovery--;
+      return weight;
+    }
+    const k = state.k03 ??= {armed:true, lock:0, dip:0, recovery:0};
+    const leg20 = dip(k,20);
+    const k03 = recover(k,leg20);
+
+    // K04-J: advance each leg even when the 504-session filter selects K03.
+    const j = state.k04 ??= {closes:[], leg30:{armed:true}, leg40:{armed:true},
+      recovery:0, armed:true, remaining:0};
+    const blended = recover(j,(leg20 + dip(j.leg30,30) + dip(j.leg40,40))/3);
+    push(j.closes,price,505);
+    const base = j.closes.length===505 && price/j.closes[0]-1 < .1 ? blended : k03;
+    const fastGap = price/fast-1;
+    if (fastGap > -.05) j.armed = true;
+    if (j.armed && !j.remaining && fastGap <= -.1 && 1-price/Math.max(...p.slice(-120)) >= .35) {
+      j.armed = false;
+      j.remaining = 5;
+    }
+    const k04 = j.remaining ? Math.max(base,.5) : base;
+    if (j.remaining) j.remaining--;
+    return {k01, k02, k03, k04};
   }
   const latest = mapped ? products.map(t => data[t].at(-1)?.Date || '').sort()[0] : '9999';
   for (const row of data[index]) {

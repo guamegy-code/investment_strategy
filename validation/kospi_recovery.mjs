@@ -1,8 +1,8 @@
-﻿import {readFileSync} from 'node:fs';
+﻿import {product,missingDays} from './kospi_product.mjs';
 import assert from 'node:assert/strict';
 import {C,D} from './kospi_speed.mjs';
 import {base,mix} from './kospi_active.mjs';
-import {rows,Portfolio,opens,closes,simulate,dates,prices,windows,stats,pct,ret,a,b,indicators,emaGaps} from './kospi_relative.mjs';
+import {rows,simulate,dates,prices,windows,stats,pct,ret,a,b,indicators,emaGaps} from './kospi_relative.mjs';
 const s=dates.indexOf('2011-10-05'),f=emaGaps(20),m=emaGaps(55);
 const low=prices.map((p,i)=>Math.min(...prices.slice(Math.max(0,i-19),i+1)));
 const ref=simulate(C).map((x,i)=>x/prices[i]);
@@ -49,48 +49,11 @@ for(const mode of ['turn','higher','break'])for(const t of [.02,.04,.06])for(con
  test([mode,t,days].join('/'),early(C,t,days,mode));
 for(const mode of ['floor','gradual','rebound'])for(const n of [126,252,504,756])for(const gap of [.03,.05,.1])
  test([mode,n,gap].join('/'),relative(C,n,gap,mode));
-function quotes(file,ticker){
- const [fields,symbols,,...lines]=readFileSync(file,'utf8').trim().split(/\r?\n/).map(l=>l.split(','));
- const col=k=>fields.findIndex((f,i)=>f===k&&symbols[i]===ticker);
- const op=col('Open'),cl=col('Close'),adj=col('Adj Close'),vol=col('Volume');
- assert.ok(Math.min(op,cl,vol)>0);
- return new Map(lines.filter(r=>+r[vol]>0).map(r=>{
-   const scale=adj<0?1:r[adj]/r[cl];
-   assert.ok(r[op]*scale>0&&r[cl]*scale>0);
-   return [r[0],{open:r[op]*scale,close:r[cl]*scale}];
- }));
-}
-const equity=quotes('tmp/kospi.csv','226490.KS'),fund=quotes('tmp/kospi_defensive.csv','488770.KS');
-function product(label,actual,models,cost=1){
- const bars=dates.flatMap((d,i)=>{
-   const stock=equity.get(d),cash=fund.get(d);
-   if(!stock||actual&&!cash)return [];
-   return [{i,op:{stock:stock.open,cash:actual?cash.open:opens[i].KRW_CASH},
-      cl:{stock:stock.close,cash:actual?cash.close:closes[i].KRW_CASH}}];
- });
- const first=bars[0].i,last=bars.at(-1).i;
- console.log(label,dates[first],dates[last],bars.length,'missing',last-first+1-bars.length,'total CAGR MDD changes');
- for(const [name,w] of Object.entries({hold:base.map(()=>1),...models})){
-   const p=new Portfolio(.00015*cost,.0002*cost);
-   const v=Array(first).fill(1);
-   let prev;
-   for(const {i,op,cl} of bars){
-     const x=w[i];
-     p.update(op,dates[i]);
-     if(x!==prev)p.start({stock:x,cash:1-x},1,dates[i]);
-     prev=x;
-     while(v.length<i)v.push(v.at(-1));
-     v.push(p.value(cl));
-   }
-   if(actual&&name==='K01')assert.ok(Math.abs(v.at(-1)-2.7590029051456932)<1e-5);
-   console.log(label,name,pct(v.at(-1)-1),...stats(v,first,last),p.rebalances.filter(e=>e.ExecutionDate).length-1);
- }
-}
 const models={K02:base,C,D,hybrid};
 product('proxy',false,models);
 product('actual',true,models);
 product('cost2',true,models,2);
-console.log('missing',dates.filter(d=>d>='2024-08-06'&&(!equity.has(d)||!fund.has(d))));
+console.log('missing',missingDays);
 product('K01P',true,{K01:indicators.map((_,i)=>rows[i].market.KOSPI.k01)});
 
 function retest(w,{band=.03,near=20,far=60,days=20,stop=.03,weight=.5}={}){

@@ -1,0 +1,44 @@
+strategy:
+  id: k04-kospi-rebound
+  name: "K04 · KOSPI 국면 전환·급락 매수 [원화 단기금리]"
+  version: 1
+  dsl_version: 1
+  enabled: true
+
+# K04-J 연구 규칙. 504일 수익률로 조정 매수 기간을 선택하고 급락 시 5거래일 동안 주식 비중 하한을 50%로 설정한다. 코스피 거래일마다 종합지수 종가로만 목표를 계산한다.
+# 한국 3개월 은행 간 금리를 두 달 늦춰 일할 복리로 적용한다.
+signal_model: kospi-k04-v1
+assets:
+  required: [^KS11, KRW_CASH]
+  risk: [^KS11]
+valuation:
+  currency: KRW
+  foreign_assets: []
+state:
+  equity:
+    initial: 1
+    rules:
+      - otherwise: true
+        set: "=KOSPI.k04"
+target:
+  - weights:
+      ^KS11: state.equity
+      KRW_CASH: 1 - state.equity
+rebalance:
+  - when: changed(state.equity)
+execution:
+  days: 1
+notifications:
+  schedule: weekly
+  states:
+    equity:
+      label: 코스피 목표 비중
+      format: ratio_percent
+  market:
+    - ticker: ^KS11
+      field: close
+      label: 코스피 종가
+    - {ticker: ^KS11, field: roc1, label: 1일, format: percent}
+    - {ticker: ^KS11, field: roc5, label: 5일, format: percent}
+    - {ticker: ^KS11, field: roc20, label: 20일, format: percent}
+    - {ticker: ^KS11, field: drawdown120, label: 120일 고점 대비, format: ratio_percent}

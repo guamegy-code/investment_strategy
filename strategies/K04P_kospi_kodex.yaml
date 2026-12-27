@@ -1,0 +1,14 @@
+strategy:
+  id: k04p-kospi-kodex
+  name: "K04P · KOSPI 국면 전환·급락 매수 [KODEX 코스피·머니마켓]"
+  version: 1
+  dsl_version: 1
+  enabled: true
+
+# K04 종가 신호를 국내 코스피 ETF와 머니마켓 ETF에 적용한다.
+source: k04-kospi-rebound
+products:
+  ^KS11:
+    226490.KS: 100%
+  KRW_CASH:
+    488770.KS: 100%
