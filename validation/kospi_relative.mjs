@@ -130,4 +130,4 @@ function emaGaps(n){
   }).slice(252);
 }
 export {simulate,dates,prices,rows,windows,stats,pct,ret,a,b,indicators,emaGaps};
-export {Portfolio,opens,closes};
+export {Portfolio,opens,closes,data};

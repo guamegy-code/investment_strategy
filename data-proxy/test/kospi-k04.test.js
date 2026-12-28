@@ -3,6 +3,24 @@ import test from 'node:test';
 import {kospiSessions} from '../src/kospi.js';
 
 const keys=['^KS11','KRW_CASH'];
+test('K05 fixes dip length on entry and defers full liquidation for three calm closes',()=>{
+  for(const n of [400,800]){
+    const duration=n===400?20:30;
+    const path=feed([...Array(n).fill(100),...Array(42).fill(95)]).slice(-42).map(r=>r.market.KOSPI.k05);
+    assert.ok(path.slice(0,duration).every(x=>x===1));
+    assert.ok(path.slice(duration,duration+3).every(x=>x>0&&x<=.5));
+    assert.equal(path[duration+3],0);
+  }
+});
+test('K05 bounds crash entry and holds its initial target during the five-session window',()=>{
+  for(const price of [64,60,50]){
+    const tail=feed([...Array(800).fill(100),...Array(7).fill(price)]).slice(-7).map(r=>r.market.KOSPI.k05);
+    const expected=.5+.2*(1/(1+Math.exp((price/100-.6)/.025))-.5);
+    assert.ok(expected>.4&&expected<.6);
+    assert.ok(tail.slice(0,5).every(x=>Math.abs(x-expected)<1e-10));
+    assert.deepEqual(tail.slice(5),[0,0]);
+  }
+});
 function feed(prices,offset=0,memory={}){
   const rows=prices.map((p,i)=>({
     Date:new Date(Date.UTC(1996,11,11+offset+i)).toISOString().slice(0,10),Open:p,Close:p

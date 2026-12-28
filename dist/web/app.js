@@ -42,7 +42,7 @@ function instrumentName(ticker, labels = {}, overrides = instrumentNameOverrides
     (typeof label === 'string' && label.trim()) || ticker;
 }
 
-/** K01 through K04. Keep this function self-contained for the browser's calculation worker.
+/** K01 through K05. Keep this function self-contained for the browser's calculation worker.
  * All state advances on KRX closes, including dates missing from product quotes.
  */
 function kospiSessions(data, tickers, memory = {}) {
@@ -176,16 +176,56 @@ function kospiSessions(data, tickers, memory = {}) {
       recovery:0, armed:true, remaining:0};
     const blended = recover(j,(leg20 + dip(j.leg30,30) + dip(j.leg40,40))/3);
     push(j.closes,price,505);
-    const base = j.closes.length===505 && price/j.closes[0]-1 < .1 ? blended : k03;
+    const weak = j.closes.length===505 && price/j.closes[0]-1 < .1;
+    const base = weak ? blended : k03;
     const fastGap = price/fast-1;
     if (fastGap > -.05) j.armed = true;
-    if (j.armed && !j.remaining && fastGap <= -.1 && 1-price/Math.max(...p.slice(-120)) >= .35) {
+    const drop120 = 1-price/Math.max(...p.slice(-120));
+    if (j.armed && !j.remaining && fastGap <= -.1 && drop120 >= .35) {
       j.armed = false;
       j.remaining = 5;
     }
     const k04 = j.remaining ? Math.max(base,.5) : base;
+    // K05 fixes the lock duration on entry. Only the crash clock is shared with K04.
+    const h = state.k05 ??= {armed:true, remaining:0, reserve:0, raised:0, signal:1, target:1};
+    const crash = j.remaining > 0;
+    const recovered = recover(h,dip(h,weak ? 30 : 20));
+    const raw = crash ? Math.max(recovered,.5) : recovered;
+    const calm = vol < .015 && change(5) > -.06;
+    if (h.raw >= .5 && raw === 0 && calm) {
+      h.reserve = Math.min(h.signal,1/3);
+      h.remaining = 3;
+    }
+    if (!calm || !h.remaining || raw >= h.reserve) h.reserve = 0;
+    if (h.remaining) h.remaining--;
+    h.raw = raw;
+    const next = Math.max(raw,h.reserve);
+    h.raised = next > h.signal ? h.raised+1 : 0;
+    const urgent = crash || (vol >= .025 && gap >= -.03);
+    const before = h.signal;
+    if (next <= before || urgent || h.raised >= 3 || (h.raised >= 2 && gap > .03)) {
+      h.signal = next;
+      h.raised = 0;
+    }
+    // Evaluate the continuous target once per signal change, not on daily price drift.
+    const x = h.signal;
+    if (x !== before || crash !== h.crash) {
+      if (crash) {
+        h.target = x === .5 ? .5 + .2*(1/(1+Math.exp((.4-drop120)/.025))-.5) : x;
+      } else if (x === 0 || x === 1) {
+        h.target = x;
+      } else if (x === 1/3 && raw === 0) {
+        h.target = Math.min(h.target,.5,.005/Math.max(vol,Math.abs(gap)));
+      } else {
+        const ref = [2/3,.5,1/3,0].find(q=>q<=x);
+        const trend = vol ? Math.max(0,Math.min(1,.5+(gap+fastGap)/(6*vol))) : .5;
+        const desired = ref + .25*(trend-ref);
+        if (h.crash || Math.abs(desired-h.target) >= .30) h.target = desired;
+      }
+      h.crash = crash;
+    }
     if (j.remaining) j.remaining--;
-    return {k01, k02, k03, k04};
+    return {k01, k02, k03, k04, k05:h.target};
   }
   const latest = mapped ? products.map(t => data[t].at(-1)?.Date || '').sort()[0] : '9999';
   for (const row of data[index]) {
@@ -931,7 +971,7 @@ const FX_TICKER_BY_SUFFIX = {'.KS': 'KRW=X', '.KQ': 'KRW=X'};
 const TDF2050_PROXY_COMPONENT_WEIGHTS = {SPY:.4081,VXUS:.3339,BND:.258};
 const KRW_ADJUSTED_SUFFIX = '_KRW';
 const DATA_PROXY_TICKER_PATTERN = /^[A-Z0-9_.^=:-]{1,24}$/;
-const KNOWN_MARKET_FIELDS = new Set(['k01','k02','k03','k04','open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
+const KNOWN_MARKET_FIELDS = new Set(['k01','k02','k03','k04','k05','open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
 function definitionById(id, all=definitions){return all.find(item=>item?.strategy?.id===id)||null;}
 function krwAdjustedBaseTicker(ticker){const value=String(ticker||'').toUpperCase();return value.endsWith(KRW_ADJUSTED_SUFFIX)?value.slice(0,-KRW_ADJUSTED_SUFFIX.length):null;}
 function isKrwAdjustedTicker(ticker){return Boolean(krwAdjustedBaseTicker(ticker));}
@@ -942,7 +982,7 @@ function strategyDependencies(def, all=definitions, seen=new Set()){
   if(seen.has(def.strategy.id))throw Error(`source 전략이 순환 참조합니다: ${def.strategy.id}`);
   const nextSeen=new Set([...seen,def.strategy.id]),source=def.source?definitionById(def.source,all):def;
   if(!source)throw Error(`source 전략을 찾을 수 없습니다: ${def.source}`);
-  if(['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1'].includes(source.signal_model))return {calculation:source,tickers:def.source?['^KS11',...Object.values(def.products).flatMap(item=>Object.keys(item))]:source.assets.required.includes('BIL')?['^KS11','BIL','KRW=X']:[...source.assets.required]};
+  if(['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1'].includes(source.signal_model))return {calculation:source,tickers:def.source?['^KS11',...Object.values(def.products).flatMap(item=>Object.keys(item))]:source.assets.required.includes('BIL')?['^KS11','BIL','KRW=X']:[...source.assets.required]};
   const base=def.source?strategyDependencies(source,all,nextSeen):{calculation:source,tickers:[...(source.assets?.required||[]),...(source.assets?.observations||[])]};
   const tickers=[...new Set([...base.tickers,...Object.values(def.products||{}).flatMap(value=>Object.keys(value||{}))])];
   if(base.calculation.valuation?.fx_ticker)tickers.push(base.calculation.valuation.fx_ticker);
@@ -1139,7 +1179,7 @@ runWithData=function(def,data,availableDefinitions=definitions,options={}){
   // source signals still use the source market, while target_deviation() sees
   // the aggregated KRW market values of the mapped products.
   const removeFx=mappedToKrwProducts?false:calculation.valuation?.currency==='USD'?true:calculation.valuation?false:(options.removeFx??true),optional=rotationOptionalTickers(def,availableDefinitions);
-  const valued=applyValuationData(calculation,data),rows=['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1'].includes(calculation.signal_model)?kospiSessions(data,validation.tickers):recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
+  const valued=applyValuationData(calculation,data),rows=['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1'].includes(calculation.signal_model)?kospiSessions(data,validation.tickers):recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
   if(!rows.length)throw Error('지표 초기 계산 구간 이후에 공통 거래일이 남아 있지 않습니다.');
   const runtime=resolve(def,all,removeFx),portfolio=new Portfolio();
   for(const row of rows){portfolio.update(portfolioPrices(row.market,'open',removeFx,holdings),row.date);const signal=runtime.step(row.date,row.market,portfolio);if(!portfolio.history.length)portfolio.start(signal.target,signal.days,row.date,signal.reason||'INITIAL');else if(signal.rebalance)portfolio.start(signal.target,signal.days,row.date,signal.reason||'RULE');portfolio.record(row.date,portfolioPrices(row.market,'close',removeFx,holdings),signal.state);}
@@ -1482,7 +1522,7 @@ function populateAnalysisPeriod(full=false){
     .sort();
   if(!dates.length)return;
   const start=$('start-date'),end=$('end-date'),first=dates[0],last=dates.at(-1);
-  const kospi=[...dashboardResults.values()].find(([def])=>['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1'].includes(def.signal_model));
+  const kospi=[...dashboardResults.values()].find(([def])=>['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1'].includes(def.signal_model));
   const previous=loadUiState();
   const availableFrom=kospi?.[1][0]?.date;
   if(full || (availableFrom && (!previous.kospiHistoryFrom || availableFrom<previous.kospiHistoryFrom))){
@@ -2904,7 +2944,7 @@ if(detailCurrencyToggle){
 function syncDetailCurrencyChoice(){
   const toggle=$('detail-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('detail-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1'].includes(definition?.signal_model),label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1'].includes(definition?.signal_model),label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;detailFxHistories.clear();}
@@ -2912,7 +2952,7 @@ function syncDetailCurrencyChoice(){
 function syncIndicatorCurrencyChoice(){
   const toggle=$('indicator-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('indicator-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1'].includes(definition?.signal_model),label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1'].includes(definition?.signal_model),label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;indicatorFxHistories.clear();}

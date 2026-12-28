@@ -1,4 +1,4 @@
-/** K01 through K04. Keep this function self-contained for the browser's calculation worker.
+/** K01 through K05. Keep this function self-contained for the browser's calculation worker.
  * All state advances on KRX closes, including dates missing from product quotes.
  */
 export function kospiSessions(data, tickers, memory = {}) {
@@ -132,16 +132,56 @@ export function kospiSessions(data, tickers, memory = {}) {
       recovery:0, armed:true, remaining:0};
     const blended = recover(j,(leg20 + dip(j.leg30,30) + dip(j.leg40,40))/3);
     push(j.closes,price,505);
-    const base = j.closes.length===505 && price/j.closes[0]-1 < .1 ? blended : k03;
+    const weak = j.closes.length===505 && price/j.closes[0]-1 < .1;
+    const base = weak ? blended : k03;
     const fastGap = price/fast-1;
     if (fastGap > -.05) j.armed = true;
-    if (j.armed && !j.remaining && fastGap <= -.1 && 1-price/Math.max(...p.slice(-120)) >= .35) {
+    const drop120 = 1-price/Math.max(...p.slice(-120));
+    if (j.armed && !j.remaining && fastGap <= -.1 && drop120 >= .35) {
       j.armed = false;
       j.remaining = 5;
     }
     const k04 = j.remaining ? Math.max(base,.5) : base;
+    // K05 fixes the lock duration on entry. Only the crash clock is shared with K04.
+    const h = state.k05 ??= {armed:true, remaining:0, reserve:0, raised:0, signal:1, target:1};
+    const crash = j.remaining > 0;
+    const recovered = recover(h,dip(h,weak ? 30 : 20));
+    const raw = crash ? Math.max(recovered,.5) : recovered;
+    const calm = vol < .015 && change(5) > -.06;
+    if (h.raw >= .5 && raw === 0 && calm) {
+      h.reserve = Math.min(h.signal,1/3);
+      h.remaining = 3;
+    }
+    if (!calm || !h.remaining || raw >= h.reserve) h.reserve = 0;
+    if (h.remaining) h.remaining--;
+    h.raw = raw;
+    const next = Math.max(raw,h.reserve);
+    h.raised = next > h.signal ? h.raised+1 : 0;
+    const urgent = crash || (vol >= .025 && gap >= -.03);
+    const before = h.signal;
+    if (next <= before || urgent || h.raised >= 3 || (h.raised >= 2 && gap > .03)) {
+      h.signal = next;
+      h.raised = 0;
+    }
+    // Evaluate the continuous target once per signal change, not on daily price drift.
+    const x = h.signal;
+    if (x !== before || crash !== h.crash) {
+      if (crash) {
+        h.target = x === .5 ? .5 + .2*(1/(1+Math.exp((.4-drop120)/.025))-.5) : x;
+      } else if (x === 0 || x === 1) {
+        h.target = x;
+      } else if (x === 1/3 && raw === 0) {
+        h.target = Math.min(h.target,.5,.005/Math.max(vol,Math.abs(gap)));
+      } else {
+        const ref = [2/3,.5,1/3,0].find(q=>q<=x);
+        const trend = vol ? Math.max(0,Math.min(1,.5+(gap+fastGap)/(6*vol))) : .5;
+        const desired = ref + .25*(trend-ref);
+        if (h.crash || Math.abs(desired-h.target) >= .30) h.target = desired;
+      }
+      h.crash = crash;
+    }
     if (j.remaining) j.remaining--;
-    return {k01, k02, k03, k04};
+    return {k01, k02, k03, k04, k05:h.target};
   }
   const latest = mapped ? products.map(t => data[t].at(-1)?.Date || '').sort()[0] : '9999';
   for (const row of data[index]) {

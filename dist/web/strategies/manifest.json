@@ -19,7 +19,7 @@
     "band-7030-tdf-valuation-credit-guard-no-topup-kodex-koact",
     "qqq-valuation-financial-credit-guard-no-topup"
   ],
-  "enabled_bundle": "enabled.6fab30364a52.json",
+  "enabled_bundle": "enabled.ebaacd2923c0.json",
   "results": {
     "profit-band-tdf2050": "../results/profit-band-tdf2050.260199001a21.json.gz"
   },
@@ -437,6 +437,13 @@
       "id": "k04p-kospi-kodex",
       "path": "K04P_kospi_kodex.yaml",
       "name": "K04P · KOSPI 국면 전환·급락 매수 [KODEX 코스피·머니마켓]",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "k05-kospi-adaptive",
+      "path": "K05_kospi_adaptive.yaml",
+      "name": "K05 · KOSPI 추세 조절·분할 방어 [원화 단기금리]",
       "version": 1,
       "enabled": true
     }
