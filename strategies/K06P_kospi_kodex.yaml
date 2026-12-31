@@ -1,0 +1,13 @@
+strategy:
+  id: k06p-kospi-kodex
+  name: "K06P · KOSPI 변동성 조절·추세 방어 [KODEX 코스피·머니마켓]"
+  version: 1
+  dsl_version: 1
+  enabled: true
+
+source: k06-kospi-adaptive
+products:
+  ^KS11:
+    226490.KS: 100%
+  KRW_CASH:
+    488770.KS: 100%

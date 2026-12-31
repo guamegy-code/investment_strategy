@@ -51,3 +51,16 @@ test('K04 keeps the 20-day leg during warm-up and mixes independent dip locks in
     assert.equal(dip[40].k04,0);
   }
 });
+test('K06 preserves crash sizing and resumes partial defense with bounded history',()=>{
+  const prices=Array.from({length:1100},(_,i)=>100*Math.exp(.0003*i+.06*Math.sin(i/10)));
+  const all=feed(prices);
+  const split=all.findIndex((r,i)=>i>250&&r.market.KOSPI.k06===.7);
+  assert.ok(split>0);
+  const memory={};
+  const prefix=feed(prices.slice(0,split+253),0,memory);
+  assert.equal(memory.k06.squares.length,250);
+  const suffix=feed(prices.slice(split+253),split+253,JSON.parse(JSON.stringify(memory)));
+  assert.deepEqual([...prefix,...suffix],all);
+  const crash=feed([...Array(800).fill(100),...Array(5).fill(60)]).slice(-5);
+  for(const {market:{KOSPI:q}} of crash)assert.equal(q.k06,q.k05);
+});

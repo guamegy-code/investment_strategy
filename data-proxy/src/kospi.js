@@ -1,4 +1,4 @@
-/** K01 through K05. Keep this function self-contained for the browser's calculation worker.
+/** K01 through K06. Keep this function self-contained for the browser's calculation worker.
  * All state advances on KRX closes, including dates missing from product quotes.
  */
 export function kospiSessions(data, tickers, memory = {}) {
@@ -181,7 +181,54 @@ export function kospiSessions(data, tickers, memory = {}) {
       h.crash = crash;
     }
     if (j.remaining) j.remaining--;
-    return {k01, k02, k03, k04, k05:h.target};
+    const k06 = adaptiveDefense(h.target, crash, drop120, change(5)*100, change(20)*100);
+    return {k01, k02, k03, k04, k05:h.target, k06};
+  }
+  function adaptiveDefense(source, crash, depth, five, twenty) {
+    const s = state.k06 ??= {squares:[], base:1, exposure:1, age:11, remaining:0};
+    const prices = state.prices;
+    if (s.source != null) push(s.squares, Math.log(prices.at(-1)/prices.at(-2))**2, 250);
+    const recent = s.squares.slice(-20);
+    const sum = (a,b)=>a+b;
+    const risk = Math.max(.01,100*Math.sqrt(recent.reduce(sum,0)));
+    const prior = s.exposure;
+    const previousBase = s.base;
+    // Only reconsider the continuous allocation when K05 changes its target.
+    if (source !== s.source) {
+      if (crash || source===0 || source===1 || s.source==null) s.base=source;
+      else {
+        const scale = 100*Math.sqrt(recent.reduce(sum,0)*20/recent.length) || 1;
+        const desired = source*(.1+.9/(1+Math.exp(-4*(twenty-3)/scale)));
+        if (s.crash || Math.abs(desired-s.base)>=.30) s.base=desired;
+      }
+    }
+    // Size full re-entry once, using only returns available at the signal close.
+    if (s.base!==previousBase || crash!==s.crash) {
+      s.exposure=s.base;
+      if (!crash && s.base===1 && depth>=.20) {
+        const long=s.squares.length<250 ? risk : 100*Math.sqrt(20*s.squares.reduce(sum,0)/250);
+        s.exposure=Math.min(1,10/risk*Math.sqrt(long/risk));
+      }
+    }
+    // Track the original defense window even when the first decline is too small.
+    if (s.exposure!==1 || prior!==1 || crash || s.crash) {
+      s.remaining=0;
+      s.age=11;
+    } else {
+      s.age=twenty>=5 ? 0 : Math.min(11,s.age+1);
+      const continuing=s.remaining>0 && five<2;
+      if (!continuing) {
+        const trigger=s.age<=10 && twenty<1 && five<0;
+        if (trigger && !s.active) s.trim=-2*five/risk>=.5;
+        s.remaining=trigger ? 10 : 0;
+      }
+    }
+    s.crash=crash;
+    s.source=source;
+    s.active=s.remaining>0;
+    const target=s.active && s.trim ? .7 : s.exposure;
+    if (s.remaining) s.remaining--;
+    return target;
   }
   const latest = mapped ? products.map(t => data[t].at(-1)?.Date || '').sort()[0] : '9999';
   for (const row of data[index]) {
