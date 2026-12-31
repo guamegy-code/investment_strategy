@@ -1,0 +1,13 @@
+strategy:
+  id: k05p-kospi-kodex
+  name: "K05P · KOSPI 추세 조절·분할 방어 [KODEX 코스피·머니마켓]"
+  version: 1
+  dsl_version: 1
+  enabled: true
+
+source: k05-kospi-adaptive
+products:
+  ^KS11:
+    226490.KS: 100%
+  KRW_CASH:
+    488770.KS: 100%

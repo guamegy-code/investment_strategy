@@ -1,52 +1,53 @@
-﻿import {readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {data} from './kospi_relative.mjs';
-import {parseYaml,strategySnapshot,runStrategyIncremental,selectNotificationAlerts} from '../data-proxy/src/strategy-runtime.js';
+import {runStrategy,strategySnapshot,runStrategyIncremental,selectNotificationAlerts} from '../data-proxy/src/strategy-runtime.js';
 import {notificationEvaluation} from '../data-proxy/src/index.js';
 const text=file=>readFileSync(file,'utf8');
 const root='dist/web/strategies/';
 const manifest=JSON.parse(text(root+'manifest.json'));
 const defs=JSON.parse(text(root+manifest.enabled_bundle));
-const variant=structuredClone(defs);
-for(const id of ['k04-kospi-rebound','k05-kospi-adaptive']){
- const def=variant.find(d=>d.strategy.id===id);
- const yaml=text(root+manifest.strategies.find(x=>x.id===id).path).replaceAll('\r','')
- .replace('state:\n',`state:
-  trend_mode:
-    initial: RANGE
-    rules:
-      - when: KOSPI.drawdown120 <= -0.10 and KOSPI.roc5 > 0 and KOSPI.roc20 > 0
-        set: RECOVERY
-      - when: KOSPI.roc20 <= -3 or KOSPI.drawdown120 <= -0.10
-        set: BEAR
-      - when: KOSPI.roc20 >= 3
-        set: BULL
-      - otherwise: true
-        set: RANGE
-`)
- .replace('  states:\n',`  states:
-    trend_mode:
-      label: 추세
-      values: {BULL: 상승, RANGE: 횡보, BEAR: 하락, RECOVERY: 회복}
-      alerts: []
-`);
- const parsed=parseYaml(yaml);
- assert.deepEqual(parsed.notifications.states.trend_mode.alerts,[]);
- Object.assign(def,{state:parsed.state,notifications:parsed.notifications});
+const variant=defs;
+const baseline=structuredClone(defs);
+const old=baseline.find(d=>d.strategy.id==='k05-kospi-adaptive');
+assert.deepEqual(old.notifications.states.trend_mode.alerts,[]);
+delete old.state.trend_mode;
+delete old.notifications.states.trend_mode;
+function quotes(file,ticker){
+ const [fields,symbols,,...lines]=readFileSync(file,'utf8').trim().split(/\r?\n/).map(l=>l.split(','));
+ const col=k=>fields.findIndex((f,i)=>f===k&&symbols[i]===ticker);
+ const op=col('Open'),cl=col('Close'),adj=col('Adj Close'),vol=col('Volume');
+ assert.ok(Math.min(op,cl,vol)>0);
+ return new Map(lines.filter(r=>+r[vol]>0).map(r=>{
+   const scale=adj<0?1:r[adj]/r[cl];
+   assert.ok(r[op]*scale>0&&r[cl]*scale>0);
+   return [r[0],{open:r[op]*scale,close:r[cl]*scale}];
+ }));
 }
-// Shape-only fixtures for the mapped notification formatter, never ETF performance.
-const mapped=Object.fromEntries(['226490.KS','488770.KS'].map((t,i)=>[t,i?data.KRW_CASH:data['^KS11']]));
-for(const id of ['k05-kospi-adaptive','k04p-kospi-kodex']){
+
+function product(file,id){
+ return [...quotes(file,id)].map(([Date,q])=>({Date,Open:q.open,Close:q.close}));
+}
+const mapped={'226490.KS':product('tmp/kospi.csv','226490.KS'),'488770.KS':product('tmp/kospi_defensive.csv','488770.KS')};
+for(const id of ['k05-kospi-adaptive','k05p-kospi-kodex']){
  const def=variant.find(d=>d.strategy.id===id);
  const prices=def.source?{'^KS11':data['^KS11'],...mapped}:data;
+ if(def.source){
+  const source=defs.find(d=>d.strategy.id===def.source);
+  const signals=new Map(runStrategy(defs,source,data).map(r=>[r.date,r.state]));
+  const history=runStrategy(defs,def,prices);
+  assert.ok(history.length>500);
+  for(const row of history)assert.deepEqual(row.state,signals.get(row.date));
+  console.log('mapped',history.length,history[0].date,history.at(-1).date);
+ }
  const cut=prices['^KS11'].at(-501).Date;
  const slice=fn=>Object.fromEntries(Object.entries(prices).map(([k,v])=>[k,v.filter(r=>fn(r.Date))]));
- const original=defs.find(d=>d.strategy.id===id);
- const snap=strategySnapshot(defs,original,slice(d=>d<=cut));
+ const original=baseline.find(d=>d.strategy.id===id);
+ const snap=strategySnapshot(baseline,original,slice(d=>d<=cut));
  const tail=slice(d=>d>=cut);
  const evaluate=(all,d)=>runStrategyIncremental(all,d,tail,structuredClone(snap));
- const before=evaluate(defs,original),after=evaluate(variant,def);
+ const before=evaluate(baseline,original),after=evaluate(variant,def);
  const signals=res=>selectNotificationAlerts(res.history).alerts.map(x=>[x.type,x.market_data_at,x.target_weights]);
  assert.deepEqual(signals(after),signals(before));
  assert.deepEqual(after.snapshot.portfolio,before.snapshot.portfolio);
@@ -73,7 +74,7 @@ async function checkTelegram(def,prices,snapshot){
     Date.now=()=>Date.parse(date+'T10:00:00Z');
     globalThis.fetch=async url=>{
       assert.equal(new URL(url).hostname,'fixture');
-      if(new URL(url).pathname.endsWith(manifest.enabled_bundle))return new Response(JSON.stringify(variant)); return new Response(readFileSync('dist/web'+new URL(url).pathname));
+      return new Response(readFileSync('dist/web'+new URL(url).pathname));
     };
     result=(await (await notificationEvaluation(request,env)).json()).evaluations[0];
   }finally{globalThis.fetch=originalFetch;Date.now=now;}
@@ -96,5 +97,3 @@ async function checkTelegram(def,prices,snapshot){
     else assert.match(text,/주간 시장 브리핑/);
   }
 }
-
-

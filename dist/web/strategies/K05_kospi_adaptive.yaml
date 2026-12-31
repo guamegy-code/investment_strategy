@@ -1,7 +1,7 @@
 strategy:
   id: k05-kospi-adaptive
   name: "K05 · KOSPI 추세 조절·분할 방어 [원화 단기금리]"
-  version: 1
+  version: 2
   dsl_version: 1
   enabled: true
 
@@ -15,6 +15,18 @@ valuation:
   currency: KRW
   foreign_assets: []
 state:
+  # 알림 표시 전용. 종합지수의 등락률은 % 단위, 고점 대비 낙폭은 비율이다.
+  trend_mode:
+    initial: RANGE
+    rules:
+      - when: KOSPI.drawdown120 <= -0.10 and KOSPI.roc5 > 0 and KOSPI.roc20 > 0
+        set: RECOVERY
+      - when: KOSPI.roc20 <= -3 or KOSPI.drawdown120 <= -0.10
+        set: BEAR
+      - when: KOSPI.roc20 >= 3
+        set: BULL
+      - otherwise: true
+        set: RANGE
   equity:
     initial: 1
     rules:
@@ -31,6 +43,10 @@ execution:
 notifications:
   schedule: weekly
   states:
+    trend_mode:
+      label: 추세
+      values: {BULL: 상승, RANGE: 횡보, BEAR: 하락, RECOVERY: 회복}
+      alerts: []
     equity:
       label: 코스피 목표 비중
       format: ratio_percent
