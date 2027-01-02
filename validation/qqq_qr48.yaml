@@ -1,0 +1,6 @@
+﻿# Reuse the original spread thresholds and exit. Admit broad price weakness as an alternative to QQQ underperformance.
+credit: >
+  state.credit_guard == 'FALSE'
+  and (state.relative_weak_age < 20 or variables.risk_off_score >= 4)
+  and BAA10Y.close >= 2
+  and variables.credit_change20 >= 0.30

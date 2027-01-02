@@ -1,0 +1,18 @@
+﻿# Daily NDX fallback. Scale the incremental cash requirement up to 50%.
+parameters:
+  draw: 0.08
+  selloff: 0.08
+  protection: 0.50
+variables:
+  loss: "=1 - NDX.close / highest(NDX.close, 120)"
+  shock: "=0 - roc(NDX.close, 5)"
+  pressure: "=min(variables.loss / parameters.draw, variables.shock / parameters.selloff)"
+  relief: "=NDX.close > ema(NDX.close, 20) and roc(NDX.close, 5) > 0"
+state:
+  cash_floor:
+    initial: 0
+    rules:
+      - when: variables.relief
+        set: 0
+      - otherwise: true
+        set: "=max(state.cash_floor, parameters.protection * clamp((variables.pressure - 0.75) / 0.50, 0, 1))"

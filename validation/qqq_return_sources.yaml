@@ -1,0 +1,22 @@
+﻿strategy:
+  id: research-vol-only
+  name: Relative volatility control
+  version: 1
+  dsl_version: 1
+  enabled: true
+valuation:
+  currency: CURRENCY
+assets:
+  required: [EQUITY, RESERVE]
+  risk: [EQUITY]
+variables:
+  weight: "=min(1, rms(log_return(SIGNAL.close), 250) / max(0.0001, rms(log_return(SIGNAL.close), 20)))"
+target:
+  - weights:
+      EQUITY: variables.weight
+      RESERVE: 1 - variables.weight
+rebalance:
+  - check: daily
+    when: target_deviation() >= 7.5%
+execution:
+  days: 1

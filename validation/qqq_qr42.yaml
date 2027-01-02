@@ -1,0 +1,17 @@
+﻿centers: [25, 23, 24, 26, 27]
+widths: [3, 1, 2, 4, 5]
+# Uniform threshold distribution over center +/- width via midpoint quadrature.
+nodes: 12
+center: 25
+width: 3
+cash:
+  A: "min(0.5, state.cash * variables.ratio) * count(state.cash <= 0.4) + state.cash * count(state.cash > 0.4)"
+  C: "state.cash + clamp((0.5 - state.cash) / 0.2, 0, 1) * (min(0.5, state.cash * variables.ratio) - state.cash)"
+  E: "max(state.cash, min(0.5, state.cash * variables.ratio))"
+limits:
+  relative: "1 - min(0.5, 0.4 * variables.ratio)"
+  recovery: "1 - min(0.5, 0.2 * variables.ratio)"
+  strict_relative: "min(0.6, 1 - min(0.5, 0.4 * variables.ratio))"
+  strict_recovery: "min(0.8, 1 - min(0.5, 0.2 * variables.ratio))"
+  scaled_relative: "0.8 - 0.2 * clamp(-variables.relative_roc20 / 5, 0, 1)"
+  scaled_credit: "0.75 - 0.25 * clamp(variables.credit_change20 / 0.30, 0, 1)"

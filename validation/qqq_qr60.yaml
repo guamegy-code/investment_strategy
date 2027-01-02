@@ -1,0 +1,5 @@
+﻿credit: "state.credit_guard == 'TRUE'"
+exit_confirm: 1
+speed: "BASE + (1 - (BASE)) * 0.5 * max(0, QQQ.roc5) / max(0.01, max(0, QQQ.roc5) + max(0, -QQQ.roc20) / 4) * count(QQQ.close > QQQ.ema20)"
+floor: "max(0.1, BASE)"
+sleeves: [trend, credit, valuation]

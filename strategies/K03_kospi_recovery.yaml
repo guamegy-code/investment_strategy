@@ -1,25 +1,216 @@
 strategy:
   id: k03-kospi-recovery
   name: "K03 · KOSPI 조정 매수·회복 강화 [원화 단기금리]"
-  version: 1
+  version: 2
   dsl_version: 1
   enabled: true
 
 # K03-C 연구 규칙. K02에 저변동 조정 매수와 고변동 회복 규칙을 추가한다. 코스피 거래일마다 종합지수 종가로만 목표를 계산한다.
 # 한국 3개월 은행 간 금리를 두 달 늦춰 일할 복리로 적용한다.
-signal_model: kospi-k03-v1
 assets:
   required: [^KS11, KRW_CASH]
   risk: [^KS11]
 valuation:
   currency: KRW
   foreign_assets: []
+variables:
+  # 지수 종가만 사용한다. 수익률·낙폭·변동성은 소수 단위다.
+  fast: "=ema(KS11.close, 20)"
+  mean: "=ema(KS11.close, 55)"
+  rising: "=ema(KS11.close, 200) > lag(ema(KS11.close, 200), 20)"
+  gap: "=KS11.close / variables.mean - 1"
+  fast_gap: "=KS11.close / variables.fast - 1"
+  vol: "=std(returns(KS11.close), 20)"
+  five: "=roc(KS11.close, 5)"
+  twenty: "=roc(KS11.close, 20)"
+  annual: "=roc(KS11.close, 252)"
+  width: "=clamp(2.5 * variables.vol, 0.015, 0.06)"
+  peak: "=highest(KS11.close, 120)"
+  drop: "=1 - KS11.close / highest(KS11.close, 60)"
+  depth: "=1 - KS11.close / variables.peak"
+  rebound: "=KS11.close / lowest(KS11.close, 20) - 1"
+  bounce: "=KS11.close > variables.fast and variables.five > 0"
+  shock: "=lowest(roc(KS11.close, 5), 20) <= -0.07"
+  surge: "=highest(roc(KS11.close, 60), 20) >= 0.25"
+  score: "=count(KS11.close > variables.fast, KS11.close > variables.mean, variables.fast > variables.mean, variables.five > 0, variables.twenty > 0, variables.fast > lag(ema(KS11.close, 20), 5))"
+  turning: "=variables.twenty > 0 and variables.annual < 0"
+  confirmed: "=variables.score >= 4 and (state.recover_days >= 2 or (variables.turning and state.turn_days >= 1))"
+  trim_start: "=variables.vol < 0.015 and variables.vol >= 1.25 * lag(std(returns(KS11.close), 20), 5) and variables.drop >= 0.04"
 state:
+
+  # 단기 반등 확인과 고변동 상한. 아래 상태는 위에서부터 순서대로 갱신한다.
+  sessions:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=state.sessions + 1"
+  recover_days:
+    initial: 0
+    rules:
+      - when: variables.score >= 4
+        set: "=state.recover_days + 1"
+      - otherwise: true
+        set: 0
+  turn_days:
+    initial: 0
+    rules:
+      - when: variables.turning
+        set: "=state.turn_days + 1"
+      - otherwise: true
+        set: 0
+  cap:
+    initial: 1
+    rules:
+      - when: variables.vol < 0.02
+        set: 1
+      - when: variables.vol >= 0.03
+        set: 0.5
+      - when: variables.vol >= 0.025
+        set: "=min(state.cap, 0.6)"
+  release:
+    initial: 0
+    rules:
+      - when: state.cap == 1
+        set: 0
+      - when: variables.bounce
+        set: "=max(state.release, count(variables.drop >= 0.10, variables.drop >= 0.20, variables.drop >= 0.325))"
+  trim:
+    initial: 0
+    rules:
+      - when: variables.drop < 0.02 or KS11.close > variables.mean * 1.015 or variables.vol >= 0.02
+        set: 0
+      - when: variables.trim_start
+        set: 1
+
+  # 가변 폭과 고정 폭 추세 판단은 각자 직전 이탈 고점을 기억한다.
+  adaptive_peak:
+    initial: 0
+    rules:
+      - when: state.sessions > 1 and variables.gap < -variables.width and state.adaptive_peak == 0
+        set: "=variables.peak"
+      - when: state.adaptive == 1 and not (state.sessions > 1 and variables.gap < -variables.width)
+        set: 0
+  adaptive:
+    initial: 1
+    rules:
+      - when: state.sessions > 1 and variables.gap < -variables.width
+        set: 0
+      - when: variables.gap > 0.03
+        set: 1
+      - when: state.adaptive_peak > 0 and variables.bounce and variables.confirmed
+        set: "=max(state.adaptive, count(1 - KS11.close / max(0.000001, state.adaptive_peak) >= 0.10, 1 - KS11.close / max(0.000001, state.adaptive_peak) >= 0.20, 1 - KS11.close / max(0.000001, state.adaptive_peak) >= 0.325) / 3)"
+  fixed_peak:
+    initial: 0
+    rules:
+      - when: state.sessions > 1 and variables.gap < -0.03 and state.fixed_peak == 0
+        set: "=variables.peak"
+      - when: state.fixed == 1 and not (state.sessions > 1 and variables.gap < -0.03)
+        set: 0
+  fixed:
+    initial: 1
+    rules:
+      - when: state.sessions > 1 and variables.gap < -0.03
+        set: 0
+      - when: variables.gap > 0.03
+        set: 1
+      - when: state.fixed_peak > 0 and variables.bounce and variables.confirmed and variables.width < 0.06
+        set: "=max(state.fixed, count(1 - KS11.close / max(0.000001, state.fixed_peak) >= 0.10, 1 - KS11.close / max(0.000001, state.fixed_peak) >= 0.20, 1 - KS11.close / max(0.000001, state.fixed_peak) >= 0.325) / 3)"
+
+  # 상승 추세에서는 고정 폭, 그 밖에는 가변 폭을 선택한다.
+  trend:
+    initial: 1
+    rules:
+      - when: variables.rising
+        set: "=state.fixed"
+      - otherwise: true
+        set: "=state.adaptive"
+  bounce_weight:
+    initial: 1
+    rules:
+      - when: variables.shock and KS11.close > variables.mean and variables.rebound > 0.10
+        set: 1
+      - when: variables.shock and KS11.close > variables.mean and variables.rebound > 0.05
+        set: "=max(state.trend, 0.5)"
+      - otherwise: true
+        set: "=state.trend"
+  target_before_trim:
+    initial: 1
+    rules:
+      - when: variables.surge
+        set: "=min(state.bounce_weight, state.cap + (1 - state.cap) * state.release / 3)"
+      - otherwise: true
+        set: "=state.bounce_weight"
+  trend_weight:
+    initial: 1
+    rules:
+      - when: not variables.rising
+        set: "=state.target_before_trim"
+      - when: previous(state.target_before_trim) == 0 and state.target_before_trim > 0 and variables.vol >= 0.025
+        set: 0
+      - when: state.trim == 1
+        set: "=min(state.target_before_trim, 0.8)"
+      - otherwise: true
+        set: "=state.target_before_trim"
+
+  # 저변동 조정 매수. 급락으로 진입을 거부해도 재진입 대기 기간은 유지한다.
+  entry20:
+    initial: 0
+    rules:
+      - when: state.lock20 <= 1 and state.armed20 == 1 and variables.gap <= -0.04 and variables.vol < 0.015
+        set: 1
+      - otherwise: true
+        set: 0
+  armed20:
+    initial: 1
+    rules:
+      - when: variables.gap > -0.02
+        set: 1
+      - when: state.entry20 == 1
+        set: 0
+  lock20:
+    initial: 0
+    rules:
+      - when: state.entry20 == 1
+        set: 20
+      - otherwise: true
+        set: "=max(0, state.lock20 - 1)"
+  dip20:
+    initial: 0
+    rules:
+      - when: variables.vol >= 0.0175
+        set: 0
+      - when: state.entry20 == 1 and variables.five > -0.06
+        set: 20
+      - otherwise: true
+        set: "=max(0, state.dip20 - 1)"
+  leg20:
+    initial: 1
+    rules:
+      - when: state.dip20 > 0
+        set: 1
+      - otherwise: true
+        set: "=state.trend_weight"
+  recovery20:
+    initial: 0
+    rules:
+      - when: variables.gap < -0.03 or state.leg20 == 0
+        set: 0
+      - when: previous(state.leg20) < 0.5 and state.leg20 >= 0.5 and variables.vol >= 0.025
+        set: 20
+      - otherwise: true
+        set: "=max(0, state.recovery20 - 1)"
+  adjusted20:
+    initial: 1
+    rules:
+      - when: state.recovery20 > 0
+        set: 1
+      - otherwise: true
+        set: "=state.leg20"
   equity:
     initial: 1
     rules:
       - otherwise: true
-        set: "=KOSPI.k03"
+        set: "=state.adjusted20"
 target:
   - weights:
       ^KS11: state.equity

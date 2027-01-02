@@ -1,0 +1,18 @@
+# First fill as a fraction of the gap at execution. Initial funding is immediate.
+parameters:
+  equal: 0.5
+  front: 0.7
+  threshold: 0.30
+  fast: 1
+  lower: 0.01
+  width: 0.02
+variables:
+  sd: "=std(log_return(NDX.close), 20)"
+execution_fraction:
+  Q02: "=1"
+  A: "=parameters.equal"
+  B: "=parameters.front"
+  C: "=parameters.equal + (1 - parameters.equal) * clamp((variables.sd - parameters.lower) / parameters.width, 0, 1)"
+  D: "=parameters.equal + (parameters.fast - parameters.equal) * count(state.sell == 1)"
+  selective: "=1 - (1 - parameters.equal) * count(state.gap >= parameters.threshold)"
+  reverse: "=parameters.fast - (parameters.fast - parameters.equal) * count(state.sell == 1)"

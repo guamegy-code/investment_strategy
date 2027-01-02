@@ -1,0 +1,40 @@
+﻿# 연구용 비교식. AN, CN, N은 기존 연구 경로이며 정식 전략이 아니다.
+parameters:
+  band: 0.05
+  scale: 0.025
+  scales: [0.02, 0.0225, 0.025, 0.0275, 0.03, 0.0325]
+  short: 5
+  medium: 20
+  baseline: 60
+  shock_ratio: 1.5
+  horizon: 10
+  washout: 20
+  change: 0.20
+  level: 1.8
+  relative: -0.08
+variables:
+  sd: "=std(log_return(NDX.close), parameters.medium)"
+  short: "=std(log_return(NDX.close), parameters.short)"
+  normal: "=lag(std(log_return(NDX.close), parameters.baseline), parameters.short)"
+  move: "=roc(NDX.close, parameters.short)"
+  draw: "=1 - NDX.close / highest(NDX.close, parameters.baseline)"
+  acceleration: "=variables.short / max(0.0001, variables.normal)"
+  burst: "=count(variables.acceleration >= parameters.shock_ratio and variables.move < 0)"
+  high: "=count(variables.sd >= 0.015)"
+  correction: "=count(variables.draw >= 0.05)"
+  joint: "=variables.burst * variables.correction"
+  fast: "=clamp(variables.acceleration - 1, 0, 1) * count(variables.move < 0)"
+  intensity: "=clamp(variables.sd / parameters.scale - 0.5, 0, 1)"
+mix:
+  V: "=variables.intensity"
+  E: "=max(variables.intensity, variables.fast)"
+  P: "=variables.intensity * variables.fast"
+  S: "=variables.intensity"
+policy:
+  blend: "=state.an + state.mix * (state.cn - state.an)"
+  single: "=min(state.base, 1 - state.mix * (1 - state.cap))"
+  change: "=variables.target == 0 or variables.target == 1 or abs(variables.target - state.previous) >= parameters.band"
+diagnostics:
+  crash: "=variables.draw >= 0.10"
+  credit: "=state.spread >= parameters.level and state.widen >= parameters.change"
+  financial: "=state.relative <= parameters.relative"

@@ -1,0 +1,63 @@
+﻿direction:
+  gain:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=0.9 * state.gain + 0.1 * max(0, QQQ.roc1) * max(0, QQQ.roc1)"
+  loss:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=0.9 * state.loss + 0.1 * min(0, QQQ.roc1) * min(0, QQQ.roc1)"
+speed:
+  high:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=max(QQQ.close, state.high)"
+  low:
+    initial: 0
+    rules:
+      - when: QQQ.close == state.high or state.low == 0
+        set: "=QQQ.close"
+      - otherwise: true
+        set: "=min(state.low, QQQ.close)"
+ratio: "=rms(log_return(QQQ.close), 20) / max(0.0001, rms(log_return(QQQ.close), 250)) * sqrt(2 * state.loss / max(0.000001, state.loss + state.gain))"
+price: "0.5 * clamp((variables.recovery_score - 3) / 3, 0, 1)"
+bounce: "0.5 * clamp((QQQ.close - state.low) / max(0.0001, state.high - state.low), 0, 1) * clamp(QQQ.roc5 / max(0.01, -QQQ.roc20 / 4), 0, 1)"
+restore: "BASE + (1 - (BASE)) * (PART)"
+independent:
+  strategy:
+    id: research-trend
+    version: 1
+    dsl_version: 1
+    enabled: true
+  assets:
+    required: [QQQ, BIL]
+    risk: [QQQ]
+  valuation:
+    currency: USD
+  variables:
+    scale: "=max(0.001, rms(log_return(QQQ.close), 250) * sqrt(20))"
+    trend: "=clamp(1 + (QQQ.close / QQQ.ema200 - 1) / variables.scale, 0, 1)"
+    weight: "=variables.trend + (1 - variables.trend) * clamp(QQQ.roc20 / (100 * variables.scale), 0, 1)"
+  target:
+    - weights:
+        QQQ: variables.weight
+        BIL: 1 - variables.weight
+  rebalance:
+    - check: daily
+      when: target_deviation() >= 7.5%
+  execution:
+    days: 1
+sticky:
+  initial: 0
+  rules:
+    - when: state.trend_mode == 'BEAR' or state.deep_guard == 'TRUE' or state.financial_guard == 'TRUE'
+      set: 0
+    - when: QQQ.close < QQQ.ema20 and variables.risk_off_score >= 4
+      confirm: 3
+      set: 0
+    - when: QQQ.close > QQQ.ema20 and variables.recovery_score >= 4
+      confirm: 2
+      set: 0.5

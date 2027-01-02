@@ -1,3 +1,4 @@
+import {compileSeries} from './price-indicators.js';
 import {configuredInstrumentName, instrumentName} from "./instrument-names.js";
 import {loadKrwCash} from "./krw-cash.js";
 import {
@@ -638,6 +639,7 @@ export function usesCompositeValuation(definitions, definition) {
 
 export function historyOptionsForTicker(ticker, hasCompositeValuation) {
   if (ticker === "^KS11" || ticker === "KRW_CASH") return {historyStart:"1996-12-11",preserveAllHistory:true};
+  if (ticker === "^NDX") return {historyStart:"2004-01-02",preserveAllHistory:true};
   if (ticker === "488770.KS") return {historyStart:"2024-08-01",preserveAllHistory:true};
   return hasCompositeValuation && COMPOSITE_VALUATION_TICKERS.has(ticker)
     ? COMPOSITE_HISTORY_OPTIONS
@@ -905,7 +907,23 @@ export async function notificationEvaluation(request, env) {
         }catch(error){basisRecoveryError=String(error.message||error);blocking.push('valuation-state-recovery');}
       }
     }
-    const store=notificationStore(env,definition.strategy.id,client),evaluationData=strategyData(definitions,definition,dataAtSnapshot(evaluationSource,previousSnapshot),previousSnapshot.date);
+    const store=notificationStore(env,definition.strategy.id,client);
+    const calculation=calculationDefinition(definitions,definition);
+    if(!blocking.length&&compileSeries(calculation).nodes.length&&!Object.values(previousSnapshot.windows||{}).some(w=>w.signature)){
+      // Upgrade legacy signal memory only. Do not replace positions, pending
+      // orders, notification delivery state, or the original checkpoint date.
+      const past=Object.fromEntries(required.map(t=>[t,(evaluationSource[t]||[]).filter(r=>r.Date<=previousSnapshot.date)]));
+      try{
+        const rebuilt=store?.initialize?await store.initialize(definitions,definition,past):strategySnapshot(definitions,definition,past);
+        const oldTargets=previousSnapshot.runtime?.notificationTargetWeights||{};
+        const targets=rebuilt.runtime.notificationTargetWeights||{};
+        if(rebuilt.date!==previousSnapshot.date||!Object.keys(oldTargets).length||
+          Object.keys(oldTargets).some(t=>!(Math.abs(oldTargets[t]-targets[t])<1e-10)))
+          throw Error('Signal history does not match prior checkpoint');
+        previousSnapshot={...previousSnapshot,runtime:rebuilt.runtime,windows:rebuilt.windows};
+      }catch(error){basisRecoveryError=String(error.message||error);blocking.push('series-history-recovery');}
+    }
+    const evaluationData=strategyData(definitions,definition,dataAtSnapshot(evaluationSource,previousSnapshot),previousSnapshot.date);
     const result = blocking.length ? {history: [], snapshot: previousSnapshot} : store?.evaluate
       ? await store.evaluate(definitions,definition,evaluationData,previousSnapshot)
       : runStrategyIncremental(definitions, definition, evaluationData, previousSnapshot);
@@ -923,7 +941,7 @@ export async function notificationEvaluation(request, env) {
     const events = history.filter(row => row.target && Number(row.notificationContext?.target_deviation || 0) > 1e-8 && row.date > prior);
     const event = events.at(-1);
     const alertMetadata = {
-      ...(["kospi-k01-v1","kospi-k02-v1","kospi-k03-v1","kospi-k04-v1","kospi-k05-v1","kospi-k06-v1"].includes(calculationDefinition(definitions, definition)?.signal_model) ? {signal_market:"KRX"} : {}),
+      ...(calculationDefinition(definitions, definition)?.assets?.required?.includes('^KS11') ? {signal_market:"KRX"} : {}),
       strategy_id: definition.strategy.id,
       strategy_name: definition.strategy.name,
       strategy_version: String(definition.strategy.version || ""),

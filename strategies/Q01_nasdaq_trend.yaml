@@ -1,0 +1,49 @@
+strategy:
+  id: q01-nasdaq-trend
+  name: "Q01 · 나스닥 100 추세 방어 [QQQ·BIL]"
+  version: 4
+  dsl_version: 1
+  enabled: true
+
+# 미국 매 거래일 나스닥100 종가로 평가하고 다음 공통 거래일 시가에 체결한다.
+assets:
+  required: [QQQ, BIL]
+  observations: [^NDX]
+  risk: [QQQ]
+valuation:
+  currency: USD
+parameters:
+  trend_days: 24
+  long_days: 240
+  max_multiplier: 2
+  rebalance_band: 0.10
+variables:
+  # 일간 로그수익률의 RMS를 24거래일 기준으로 환산한다.
+  scale: "=rms(log_return(NDX.close), parameters.long_days) * sqrt(parameters.trend_days)"
+  # 변동성이 0이면 이격도와 하락 속도도 0이다.
+  divisor: "=variables.scale + count(variables.scale == 0)"
+  gap: "=(sma(NDX.close, parameters.trend_days) / sma(NDX.close, parameters.long_days) - 1) / variables.divisor"
+  decline: "=clamp((lag(sma(NDX.close, parameters.trend_days), parameters.trend_days) / sma(NDX.close, parameters.trend_days) - 1) / variables.divisor, 0, 1)"
+  # variables는 상태 갱신 전 계산하므로 오늘까지의 하회 일수를 구한다.
+  days_below: "=(state.below + 1) * count(sma(NDX.close, parameters.trend_days) < sma(NDX.close, parameters.long_days))"
+  multiplier: "=min(parameters.max_multiplier, variables.days_below / parameters.trend_days + variables.decline * clamp(-variables.gap, 0, 1))"
+  candidate: "=clamp(1 + min(0, variables.gap) * variables.multiplier, 0, 1)"
+state:
+  below:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=variables.days_below"
+  equity:
+    initial: 1
+    rules:
+      - when: variables.candidate == 0 or variables.candidate == 1 or abs(variables.candidate - state.equity) >= parameters.rebalance_band
+        set: "=variables.candidate"
+target:
+  - weights:
+      QQQ: state.equity
+      BIL: 1 - state.equity
+rebalance:
+  - when: changed(state.equity)
+execution:
+  days: 1

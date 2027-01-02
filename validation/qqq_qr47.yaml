@@ -1,0 +1,7 @@
+﻿# Offsets from the warning center. Repeated zero gives the center double weight.
+vol: [0]
+BCX: [-2.5,-1.5,-0.5,0.5,1.5,2.5]
+equal: [-3,0,3]
+half: [-3,0,0,3]
+narrow: [-2,0,0,2]
+wide: [-4,0,0,4]

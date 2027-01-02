@@ -1,0 +1,24 @@
+# Daily target overlay experiment. Inputs are Q02 targets and NDX observations.
+parameters:
+  horizon: 5
+  band: 0.05
+  scale: 0.02
+  minimum: 0.5
+variables:
+  elapsed: "=clamp(state.days / parameters.horizon, 0, 1)"
+  recovery: "=clamp((state.price - state.low) / max(0.000001, state.peak - state.low), 0, 1)"
+  strength: "=clamp(0.5 + state.move / max(0.001, 2 * state.sd * sqrt(5)), 0, 1)"
+  speed: "=clamp(parameters.scale / max(0.001, state.sd), parameters.minimum, 1)"
+fraction:
+  A: "=clamp(state.streak / parameters.horizon, 0, 1)"
+  wait: "=count(state.streak >= 2)"
+  confirm: "=count(state.streak >= 2 or variables.recovery >= 0.5)"
+  trend: "=count(state.trend == 0 or state.streak >= 2)"
+  fade: "=count(state.fade == 0 or state.streak >= 2)"
+  B: "=max(variables.elapsed, variables.speed)"
+  C: "=max(variables.elapsed, variables.strength)"
+  D: "=max(variables.elapsed, variables.recovery)"
+  light: "=parameters.minimum + (1 - parameters.minimum) * max(variables.elapsed, variables.recovery)"
+policy:
+  target: "=state.anchor + state.fraction * (state.goal - state.anchor)"
+  change: "=state.target == 0 or state.target == 1 or abs(state.target - state.previous) >= parameters.band or state.fraction == 1"

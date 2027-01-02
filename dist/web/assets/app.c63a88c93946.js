@@ -42,277 +42,145 @@ function instrumentName(ticker, labels = {}, overrides = instrumentNameOverrides
     (typeof label === 'string' && label.trim()) || ticker;
 }
 
-/** K01 through K06. Keep this function self-contained for the browser's calculation worker.
- * All state advances on KRX closes, including dates missing from product quotes.
- */
-function kospiSessions(data, tickers, memory = {}) {
-  const index = '^KS11';
-  const first = tickers.includes('BIL') ? '2004-01-02' : '1996-12-11';
-  if (!memory.date && (!data[index]?.length || data[index][0].Date > first))
-    throw Error('K01 requires KOSPI history from '+first);
-  const mapped = !tickers.includes('BIL');
-  const products = mapped ? tickers.filter(t => t !== index) : [];
-  const quotes = products.map(t => new Map(data[t].map(row => [row.Date, row])));
-  const rows = [];
-  const us = data.BIL || [];
-  let fx = data['KRW=X'] || [];
-  if (!mapped && (!memory.date || memory.date <= '2008-08-25') && (memory.fx || fx[0]?.Date <= '2008-07-30')) {
-    // Fed H.10, KRW per USD, https://fred.stlouisfed.org/series/DEXKOUS
-    // Fill only the historical gap. Never replace a primary observation.
-    const missing = [
-      ['07-31',1011.50],['08-01',1015.75],['08-04',1016.75],['08-05',1017],
-      ['08-06',1015.50],['08-07',1016],['08-08',1028],['08-11',1030],
-      ['08-12',1034.20],['08-13',1039.50],['08-14',1039.50],['08-15',1039.30],
-      ['08-18',1042.80],['08-19',1051.30],['08-20',1047.30],['08-21',1053.60],['08-22',1062.30],
-    ];
-    const dates = new Set(fx.map(row=>row.Date));
-    fx = fx.concat(missing.map(([day,Close])=>({Date:'2008-'+day,Close}))
-      .filter(row=>row.Date>=(memory.date||'')&&!dates.has(row.Date))).sort((a,b)=>a.Date.localeCompare(b.Date));
-  }
-  let u = 0, f = 0;
-  const state = memory;
-  state.prices ??= [];
-  state.returns ??= [];
-  state.fast ??= [];
-  state.slow ??= [];
-  state.vols ??= [];
-  state.shocks ??= [];
-  state.surges ??= [];
-  state.branches ??= [{weight:1}, {weight:1}];
-  function push(list, value, size) {
-    list.push(value);
-    if (list.length > size) list.shift();
-  }
-  function ema(previous, price, span) {
-    const alpha = 2 / (span + 1);
-    return previous == null ? price : previous * (1 - alpha) + price * alpha;
-  }
-  function advance(date, price) {
-    const p = state.prices;
-    if (p.length) push(state.returns, price / p.at(-1) - 1, 20);
-    push(p, price, 253);
-    push(state.fast, ema(state.fast.at(-1), price, 20), 6);
-    push(state.slow, ema(state.slow.at(-1), price, 200), 21);
-    state.mean = ema(state.mean, price, 55);
-    const fast = state.fast.at(-1), mean = state.mean;
-    const rising = state.slow.at(-1) > state.slow.at(-21);
-    const change = n => price / p.at(-1-n) - 1;
-    const average = state.returns.reduce((sum,v) => sum+v,0)/20;
-    const vol = Math.sqrt(state.returns.reduce((sum,v) => sum+(v-average)**2,0)/19);
-    push(state.vols, vol, 6);
-    push(state.shocks, change(5) <= -.07, 20);
-    push(state.surges, change(60) >= .25, 20);
-    const score = [price>fast, price>mean, fast>mean, change(5)>0, change(20)>0,
-      fast>state.fast.at(-6)].filter(Boolean).length;
-    state.recover = score >= 4 ? (state.recover || 0)+1 : 0;
-    state.turn = change(20)>0 && change(252)<0 ? (state.turn || 0)+1 : 0;
-    const confirmed = score>=4 && (state.recover>=3 || state.turn>=2);
-    const bounce = price>fast && change(5)>0;
-    const drawdown = 1 - price / Math.max(...p.slice(-60));
-    const steps = drop => [.1,.2,.325].filter(level => drop >= level).length;
-    if (vol < .02) state.cap = 1;
-    else if (vol >= .03) state.cap = .5;
-    else if (vol >= .025) state.cap = Math.min(state.cap ?? 1,.6);
-    if (state.cap === 1) state.release = 0;
-    else if (bounce) state.release = Math.max(state.release || 0, steps(drawdown));
-    if (vol < .015 && vol >= 1.25*state.vols.at(-6) && drawdown>=.04) state.trim = true;
-    if (drawdown<.02 || price>mean*1.015 || vol>=.02) state.trim = false;
-    if (p.length < 253) return;
-    const width = Math.min(.06, Math.max(.015, 2.5*vol));
-    const gap = price/mean - 1;
-    // K27 and K38 retain independent entry peaks through regime switches.
-    if (state.started) state.branches.forEach((branch, i) => {
-      if (gap < -(i ? .03 : width)) {
-        branch.peak ??= Math.max(...p.slice(-120));
-        branch.weight = 0;
-      } else if (branch.peak != null) {
-        if (gap > .03) branch.weight = 1;
-        else if (bounce && confirmed && (!i || width < .06))
-          branch.weight = Math.max(branch.weight, steps(1-price/branch.peak)/3);
-        if (branch.weight === 1) branch.peak = null;
-      }
-    });
-    state.started = true;
-    let target = state.branches[rising ? 1 : 0].weight;
-    const rebound = price/Math.min(...p.slice(-20)) - 1;
-    if (state.shocks.includes(true) && price>mean && rebound>.05)
-      target = Math.max(target, rebound>.10 ? 1 : .5);
-    if (state.surges.includes(true))
-      target = Math.min(target, state.cap + (1-state.cap)*state.release/3);
-    const wait = state.previous === 0 && target>0 && vol>=.025;
-    state.previous = target;
-    const k01 = wait ? 0 : Math.min(target, state.trim ? .8 : 1);
-    // K98 uses the K84 target when EMA200 is flat or falling.
-    const k02 = rising ? k01 : target;
-
-    // Each dip lock includes its signal close even if a shock vetoes entry.
-    function dip(k, duration) {
-      if (gap > -.02) k.armed = true;
-      if (!k.lock && k.armed && gap <= -.04 && vol < .015) {
-        k.armed = false;
-        k.lock = duration;
-        k.dip = change(5) > -.06 ? duration : 0;
-      }
-      if (vol >= .0175) k.dip = 0;
-      const adjusted = k.dip ? 1 : k02;
-      if (k.lock) k.lock--;
-      if (k.dip) k.dip--;
-      return adjusted;
-    }
-    function recover(k, adjusted) {
-      if (k.prior < .5 && adjusted >= .5 && vol >= .025) k.recovery = 20;
-      if (gap < -.03 || adjusted === 0) k.recovery = 0;
-      k.prior = adjusted;
-      const weight = k.recovery ? 1 : adjusted;
-      if (k.recovery) k.recovery--;
-      return weight;
-    }
-    const k = state.k03 ??= {armed:true, lock:0, dip:0, recovery:0};
-    const leg20 = dip(k,20);
-    const k03 = recover(k,leg20);
-
-    // K04-J: advance each leg even when the 504-session filter selects K03.
-    const j = state.k04 ??= {closes:[], leg30:{armed:true}, leg40:{armed:true},
-      recovery:0, armed:true, remaining:0};
-    const blended = recover(j,(leg20 + dip(j.leg30,30) + dip(j.leg40,40))/3);
-    push(j.closes,price,505);
-    const weak = j.closes.length===505 && price/j.closes[0]-1 < .1;
-    const base = weak ? blended : k03;
-    const fastGap = price/fast-1;
-    if (fastGap > -.05) j.armed = true;
-    const drop120 = 1-price/Math.max(...p.slice(-120));
-    if (j.armed && !j.remaining && fastGap <= -.1 && drop120 >= .35) {
-      j.armed = false;
-      j.remaining = 5;
-    }
-    const k04 = j.remaining ? Math.max(base,.5) : base;
-    // K05 fixes the lock duration on entry. Only the crash clock is shared with K04.
-    const h = state.k05 ??= {armed:true, remaining:0, reserve:0, raised:0, signal:1, target:1};
-    const crash = j.remaining > 0;
-    const recovered = recover(h,dip(h,weak ? 30 : 20));
-    const raw = crash ? Math.max(recovered,.5) : recovered;
-    const calm = vol < .015 && change(5) > -.06;
-    if (h.raw >= .5 && raw === 0 && calm) {
-      h.reserve = Math.min(h.signal,1/3);
-      h.remaining = 3;
-    }
-    if (!calm || !h.remaining || raw >= h.reserve) h.reserve = 0;
-    if (h.remaining) h.remaining--;
-    h.raw = raw;
-    const next = Math.max(raw,h.reserve);
-    h.raised = next > h.signal ? h.raised+1 : 0;
-    const urgent = crash || (vol >= .025 && gap >= -.03);
-    const before = h.signal;
-    if (next <= before || urgent || h.raised >= 3 || (h.raised >= 2 && gap > .03)) {
-      h.signal = next;
-      h.raised = 0;
-    }
-    // Evaluate the continuous target once per signal change, not on daily price drift.
-    const x = h.signal;
-    if (x !== before || crash !== h.crash) {
-      if (crash) {
-        h.target = x === .5 ? .5 + .2*(1/(1+Math.exp((.4-drop120)/.025))-.5) : x;
-      } else if (x === 0 || x === 1) {
-        h.target = x;
-      } else if (x === 1/3 && raw === 0) {
-        h.target = Math.min(h.target,.5,.005/Math.max(vol,Math.abs(gap)));
-      } else {
-        const ref = [2/3,.5,1/3,0].find(q=>q<=x);
-        const trend = vol ? Math.max(0,Math.min(1,.5+(gap+fastGap)/(6*vol))) : .5;
-        const desired = ref + .25*(trend-ref);
-        if (h.crash || Math.abs(desired-h.target) >= .30) h.target = desired;
-      }
-      h.crash = crash;
-    }
-    if (j.remaining) j.remaining--;
-    const k06 = adaptiveDefense(h.target, crash, drop120, change(5)*100, change(20)*100);
-    return {k01, k02, k03, k04, k05:h.target, k06};
-  }
-  function adaptiveDefense(source, crash, depth, five, twenty) {
-    const s = state.k06 ??= {squares:[], base:1, exposure:1, age:11, remaining:0};
-    const prices = state.prices;
-    if (s.source != null) push(s.squares, Math.log(prices.at(-1)/prices.at(-2))**2, 250);
-    const recent = s.squares.slice(-20);
-    const sum = (a,b)=>a+b;
-    const risk = Math.max(.01,100*Math.sqrt(recent.reduce(sum,0)));
-    const prior = s.exposure;
-    const previousBase = s.base;
-    // Only reconsider the continuous allocation when K05 changes its target.
-    if (source !== s.source) {
-      if (crash || source===0 || source===1 || s.source==null) s.base=source;
-      else {
-        const scale = 100*Math.sqrt(recent.reduce(sum,0)*20/recent.length) || 1;
-        const desired = source*(.1+.9/(1+Math.exp(-4*(twenty-3)/scale)));
-        if (s.crash || Math.abs(desired-s.base)>=.30) s.base=desired;
-      }
-    }
-    // Size full re-entry once, using only returns available at the signal close.
-    if (s.base!==previousBase || crash!==s.crash) {
-      s.exposure=s.base;
-      if (!crash && s.base===1 && depth>=.20) {
-        const long=s.squares.length<250 ? risk : 100*Math.sqrt(20*s.squares.reduce(sum,0)/250);
-        s.exposure=Math.min(1,10/risk*Math.sqrt(long/risk));
-      }
-    }
-    // Track the original defense window even when the first decline is too small.
-    if (s.exposure!==1 || prior!==1 || crash || s.crash) {
-      s.remaining=0;
-      s.age=11;
-    } else {
-      s.age=twenty>=5 ? 0 : Math.min(11,s.age+1);
-      const continuing=s.remaining>0 && five<2;
-      if (!continuing) {
-        const trigger=s.age<=10 && twenty<1 && five<0;
-        if (trigger && !s.active) s.trim=-2*five/risk>=.5;
-        s.remaining=trigger ? 10 : 0;
-      }
-    }
-    s.crash=crash;
-    s.source=source;
-    s.active=s.remaining>0;
-    const target=s.active && s.trim ? .7 : s.exposure;
-    if (s.remaining) s.remaining--;
-    return target;
-  }
-  const latest = mapped ? products.map(t => data[t].at(-1)?.Date || '').sort()[0] : '9999';
-  for (const row of data[index]) {
-    const date = row.Date;
-    if (date < first || date <= (state.date || '') || date > latest) continue;
-    if (!(row.Close > 0)) throw Error('Invalid KOSPI close on ' + date);
-    const weight = advance(date, Number(row.Close));
-    state.date = date;
-    if (weight == null) continue;
-    const prices = {[index]:{open:Number(row.Open),close:Number(row.Close)}};
-    const close = prices[index].close;
-    for (const days of [1,5,20])
-      prices[index]['roc'+days] = 100*(close/state.prices.at(-1-days)-1);
-    prices[index].drawdown120 = close/Math.max(...state.prices.slice(-120))-1;
-    if (mapped) {
-      if (!quotes.every(map => map.has(date))) continue;
-      products.forEach((t,i) => {
-        const product = quotes[i].get(date);
-        prices[t] = {open:Number(product.Open), close:Number(product.Close)};
+// Compile nested price-series calls into a shared graph. Only the final value
+// of each expression participates in warm-up; intermediate nodes may be sparse.
+function compileSeries(def){
+  const nodes=[],ids=new Map(),outputs=new Set();
+  const call=/\b(lag|sma_gap|percentile_rank|bars_since_low|peak_before_low|sma|ema|std|rms|highest|lowest|log_return|returns|roc)\(\s*([A-Z][A-Z0-9_]*)\.([a-z][\w]*)(?:\s*,\s*(\d+|parameters\.\w+))?(?:\s*,\s*(-?\d+(?:\.\d+)?))?\s*\)/g;
+  function compile(text){
+    if(typeof text!=='string'||!text.includes('('))return text;
+    let prev;
+    do{
+      prev=text;
+      text=text.replace(call,(_,fn,symbol,input,period,fallback)=>{
+        const unary=fn==='log_return'||fn==='returns';
+        const length=unary?1:Number(period?.startsWith('parameters.')?def.parameters?.[period.slice(11)]:period);
+        if(!Number.isInteger(length)||length<1||length>10000||(unary&&period)||(fn==='std'&&length<2))
+          throw Error('Invalid period in '+_);
+        const id=JSON.stringify([fn,symbol,input,length,fallback]);
+        if(!ids.has(id)){
+          const key='series'+nodes.length;
+          nodes.push({fn,symbol,input,length,key,fallback:fallback===undefined?NaN:Number(fallback)});
+          ids.set(id,key);
+        }
+        return symbol+'.'+ids.get(id);
       });
-    } else {
-      // Only US and FX closes already known before the Korean session.
-      while (u < us.length && us[u].Date < date) {
-        state.billDate = us[u].Date;
-        state.bill = Number(us[u++].Close);
-      }
-      while (f < fx.length && fx[f].Date < date) {
-        state.fxDate = fx[f].Date;
-        state.fx = Number(fx[f++].Close);
-      }
-      if (!(state.bill > 0 && state.fx > 0)) continue;
-      if (Date.parse(date)-Math.min(Date.parse(state.billDate),Date.parse(state.fxDate))>7*86400000)
-        throw Error('Stale K01 BIL or FX price on '+date);
-      const won = state.bill * state.fx;
-      prices.BIL = {open:won, close:won};
-    }
-    if (!Object.values(prices).every(q => q.open>0 && q.close>0)) throw Error('Invalid K01 prices on '+date);
-    rows.push({date, market:{...prices,KOSPI:{...prices[index],...weight}}, valuationMarket:prices});
+    }while(prev!==text);
+    for(const m of text.matchAll(/\b[A-Z][A-Z0-9_]*\.(series\d+)\b/g))outputs.add(m[1]);
+    return text;
   }
-  return rows;
+  const walk=v=>Array.isArray(v)?v.map(walk):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,walk(x)])):compile(v);
+  const compiled={...def};
+  for(const key of ['variables','state','target','rebalance','execution'])if(def[key])compiled[key]=walk(def[key]);
+  return {compiled,nodes,outputs};
+}
+
+function preparePriceIndicators(data,tickers,fields,after='',memory={},def={}){
+  const {nodes,outputs}=compileSeries(def);
+  const aliases={},enriched={...data};
+  const mean=xs=>xs.reduce((s,v)=>s+v,0)/xs.length;
+  function update(node,state,value){
+    const {fn,length:n,fallback}=node;
+    if(!Number.isFinite(value)){state.buf=[];delete state.ema;return fallback;}
+    if(fn==='ema'){
+      const alpha=2/(n+1);
+      return state.ema=state.ema==null?value:state.ema*(1-alpha)+value*alpha;
+    }
+    const a=state.buf??=[];
+    a.push(value);
+    if(['lag','returns','log_return','roc'].includes(fn)){
+      if(a.length<=n)return fallback;
+      const prior=a.shift();
+      if(fn==='lag')return prior;
+      if(!prior)return fallback;
+      return fn==='log_return'?Math.log(value/prior):value/prior-1;
+    }
+    if(fn==='percentile_rank'){
+      if(a.length<=n)return fallback;
+      let count=0;
+      for(let i=0;i<n;i++)if(a[i]<=value)count++;
+      a.shift();
+      return 100*count/n;
+    }
+    if(a.length>n)a.shift();
+    if(a.length<n)return fallback;
+    if(fn==='sma_gap'){
+      const sum=a.reduce((s,x)=>s+x,0);
+      return sum?value*n/sum-1:fallback;
+    }
+    if(fn==='peak_before_low'||fn==='bars_since_low'){
+      const low=a.lastIndexOf(Math.min(...a));
+      return fn==='bars_since_low'?n-1-low:Math.max(...a.slice(0,low+1));
+    }
+    if(fn==='highest')return Math.max(...a);
+    if(fn==='lowest')return Math.min(...a);
+    if(fn==='sma')return mean(a);
+    if(fn==='rms')return Math.sqrt(mean(a.map(x=>x*x)));
+    const m=mean(a);
+    return Math.sqrt(a.reduce((s,x)=>s+(x-m)**2,0)/(n-1));
+  }
+  let last;
+  for(const ticker of tickers){
+    const alias=ticker.replace(/^\^/,'');
+    if(alias!==ticker&&fields[alias]){
+      if(tickers.includes(alias))throw Error('Ambiguous market symbol '+alias);
+      aliases[ticker]=alias;
+      fields[ticker]=fields[alias];
+      delete fields[alias];
+    }
+    const plan=nodes.filter(node=>node.symbol===alias);
+    if(!plan.length)continue;
+    if(last===undefined){
+      const dates=tickers.map(t=>new Set(data[t].map(r=>r.Date)));
+      last=data[tickers[0]].findLast(r=>dates.every(ds=>ds.has(r.Date)))?.Date||'';
+    }
+    const windows=memory.windows??={};
+    if(after&&!windows[ticker])throw Error('Missing series history. Rebuild strategy snapshot.');
+    const states=windows[ticker]??={};
+    const signature=JSON.stringify(plan);
+    if(after&&states.signature!==signature)throw Error('Series parameters changed. Rebuild strategy snapshot.');
+    states.signature=signature;
+    for(const node of plan)if(outputs.has(node.key))(fields[ticker]??=new Set()).add(node.key);
+    enriched[ticker]=[];
+    for(const row of data[ticker]){
+      if(row.Date<=after||row.Date>last)continue;
+      if(!(Number(row.Close)>0))throw Error('Invalid close for '+ticker+' on '+row.Date);
+      const values=Object.fromEntries(Object.entries(row).map(([k,v])=>[k.toLowerCase(),Number(v)]));
+      const out={...row};
+      for(const node of plan){
+        const v=update(node,states[node.key]??={},values[node.input]);
+        values[node.key]=v;
+        if(outputs.has(node.key))out[node.key]=v;
+      }
+      for(const item of def.notifications?.market||[]){
+        if(item.ticker!==ticker)continue;
+        const k=item.field;
+        if(!/^roc\d+$|^drawdown\d+$/.test(k))continue;
+        const length=Number(k.match(/\d+/)[0]),roc=k.startsWith('roc');
+        const v=update({fn:roc?'roc':'highest',length,fallback:NaN},states[k]??={},values.close);
+        out[k]=roc?100*v:values.close/v-1;
+      }
+      enriched[ticker].push(out);
+    }
+  }
+  function attach(rows,marketRow,observations){
+    const inputs=Object.keys(fields);
+    const single=inputs.length===1&&(observations?.includes(inputs[0])||aliases[inputs[0]])&&enriched[inputs[0]]!==data[inputs[0]]?inputs[0]:null;
+    let j=0;
+    for(const row of rows){
+      for(const [ticker,alias] of Object.entries(aliases))row.market[alias]=row.market[ticker];
+      if(!single)continue;
+      const series=enriched[single];
+      while(j<series.length&&series[j].Date<row.date){
+        const prior=series[j++],values=marketRow(prior);
+        if([...fields[single]].every(k=>Number.isFinite(values[k])))
+          (row.warmup??=[]).push({date:prior.Date,market:{signalOnly:true,[single]:values,[aliases[single]||single]:values}});
+      }
+      if(series[j]?.Date===row.date)j++;
+    }
+    return rows;
+  }
+  return {data:enriched,attach};
 }
 
 
@@ -442,13 +310,22 @@ function parseYaml(text) {
 function pct(value) { if(typeof value==='string'&&/^\s*-?\d+(\.\d+)?%\s*$/.test(value))return Number(value.replace('%',''))/100; return Number(value); }
 function normalizeExpr(text) { return String(text).replace(/^\s*=\s*/, '').replace(/\b(changed|previous)\s*\(\s*state\.([A-Za-z_$][\w$]*)\s*\)/g,"$1('$2')").replace(/(?<![\w.])(\d+(?:\.\d+)?)%/g,'($1/100)').replace(/\band\b/g,'&&').replace(/\bor\b/g,'||').replace(/\bnot\b/g,'!').replace(/\btrue\b/g,'true').replace(/\bfalse\b/g,'false').replace(/([\w.]+)\s+in\s+(\[[^\]]*\])/g,'$2.includes($1)'); }
 function evaluate(expression, ctx) {
-  if(typeof expression!=='string')return expression; const code=normalizeExpr(expression); if(/[;`{}]|\b(?:window|document|globalThis|Function|constructor|prototype|__proto__)\b/.test(code))throw Error('허용되지 않은 표현식입니다.');
-  const allowed=new Set(['state','variables','parameters','portfolio','changed','previous','target_deviation','weight_deviation','abs','min','max','sum','count','all','any','round','clamp','true','false','null',...Object.keys(ctx.market)]);
+  if(typeof expression!=='string')return expression;
+  const names=Object.keys(ctx.market).filter(name=>/^[A-Za-z_$][\w$]*$/.test(name));
+  const cache=evaluate.cache??=new Map();
+  const key=names.join(',')+':'+expression;
+  const helpers={abs:Math.abs,sqrt:Math.sqrt,exp:Math.exp,min:Math.min,max:Math.max,sum:(...v)=>v.reduce((a,b)=>a+b,0),count:(...v)=>v.filter(Boolean).length,all:(...v)=>v.every(Boolean),any:(...v)=>v.some(Boolean),round:(v,d=0)=>Number(v.toFixed(d)),clamp:(v,l,h)=>Math.max(l,Math.min(h,v))};
+  let fn=cache.get(key);
+  if(!fn){
+    const code=normalizeExpr(expression); if(/[;`{}]|\b(?:window|document|globalThis|Function|constructor|prototype|__proto__)\b/.test(code))throw Error('허용되지 않은 표현식입니다.');
+  const allowed=new Set(['state','variables','parameters','portfolio','changed','previous','target_deviation','weight_deviation','abs','sqrt','exp','min','max','sum','count','all','any','round','clamp','true','false','null',...Object.keys(ctx.market)]);
   const inspected=code.replace(/'(?:\\.|[^'])*'|"(?:\\.|[^"])*"/g,"''");
   for(const match of inspected.matchAll(/\b[A-Za-z_$][\w$]*\b/g)){const word=match[0], before=inspected[match.index-1]; if(before!=='.'&&!allowed.has(word)&&!['includes'].includes(word))throw Error('알 수 없는 표현식 이름: '+word);}
-  const names=Object.keys(ctx.market).filter(name=>/^[A-Za-z_$][\w$]*$/.test(name)),values=names.map(name=>ctx.market[name]);
-  const helpers={abs:Math.abs,min:Math.min,max:Math.max,sum:(...v)=>v.reduce((a,b)=>a+b,0),count:(...v)=>v.filter(Boolean).length,all:(...v)=>v.every(Boolean),any:(...v)=>v.some(Boolean),round:(v,d=0)=>Number(v.toFixed(d)),clamp:(v,l,h)=>Math.max(l,Math.min(h,v))};
-  return Function(...names,'state','variables','parameters','portfolio','changed','previous','target_deviation','weight_deviation',...Object.keys(helpers),'"use strict";return ('+code+')')(...values,ctx.state,ctx.variables,ctx.parameters,ctx.portfolio,ctx.changed,ctx.previous,ctx.targetDeviation,ctx.weightDeviation,...Object.values(helpers));
+    fn=Function(...names,'state','variables','parameters','portfolio','changed','previous','target_deviation','weight_deviation',...Object.keys(helpers),'"use strict";return ('+code+')');
+    if(cache.size>=1024)cache.clear();
+    cache.set(key,fn);
+  }
+  return fn(...names.map(name=>ctx.market[name]),ctx.state,ctx.variables,ctx.parameters,ctx.portfolio,ctx.changed,ctx.previous,ctx.targetDeviation,ctx.weightDeviation,...Object.values(helpers));
 }
 function period(date,check='daily'){if(check==='daily')return date;if(check==='monthly')return date.slice(0,7);if(check==='quarterly')return date.slice(0,4)+'Q'+(Math.floor((Number(date.slice(5,7))-1)/3)+1);const monday=new Date(date+'T00:00:00Z');monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);return monday.toISOString().slice(0,10);}
 function recordsFor(tickers, data) { const byTicker={}; for(const ticker of tickers){if(!data[ticker])throw Error('내장 데이터에 '+ticker+'가 없습니다.'); byTicker[ticker]=new Map(data[ticker].map(row=>[row.Date,row]));} const dates=[...byTicker[tickers[0]].keys()].filter(date=>tickers.every(t=>byTicker[t].has(date))); return dates.map(date=>({date,market:Object.fromEntries(tickers.map(t=>[t,marketRow(byTicker[t].get(date))]))})); }
@@ -456,8 +333,17 @@ function marketRow(row) { const out={}; for(const [key,value] of Object.entries(
 function expressionStrings(value,out=[]) { if(typeof value==='string')out.push(value); else if(Array.isArray(value))value.forEach(item=>expressionStrings(item,out)); else if(value&&typeof value==='object')Object.values(value).forEach(item=>expressionStrings(item,out)); return out; }
 function requiredMarketFields(def) { const fields={}; for(const text of expressionStrings([def.variables,def.state,def.target,def.rebalance,def.execution]))for(const match of text.matchAll(/\b([A-Z][A-Z0-9_=X-]*)\.([A-Za-z_][\w]*)/g)){const ticker=match[1],field=match[2].toLowerCase();(fields[ticker]??=new Set()).add(field);} return fields; }
 class Portfolio { constructor(commission=.00015,slippage=.0002){this.cash=1;this.positions={};this.commission=commission;this.slippage=slippage;this.costs=0;this.pending=null;this.remaining=0;this.history=[];this.rebalances=[];this.activeRebalance=null;} value(prices){return this.cash+Object.entries(this.positions).reduce((v,[t,s])=>v+s*prices[t],0);} weights(prices){const total=this.value(prices),out={};for(const t of Object.keys(prices))out[t]=(this.positions[t]||0)*prices[t]/total;return out;} sameTarget(target,tolerance=1e-6){if(!this.pending)return false;const tickers=new Set([...Object.keys(this.pending),...Object.keys(target)]);return[...tickers].every(t=>Math.abs((this.pending[t]||0)-(target[t]||0))<=tolerance);} trade(ticker,shares,price,date){if(Math.abs(shares)<1e-8)return;const direction=shares>0?1:-1, execution=price*(1+direction*this.slippage);if(shares>0)shares=Math.min(shares,Math.max(this.cash,0)/(execution*(1+this.commission)));if(Math.abs(shares)<1e-8)return;const notional=shares*execution,fee=Math.abs(notional)*this.commission;this.cash-=notional+fee;this.costs+=fee+Math.abs(shares)*Math.abs(execution-price);this.positions[ticker]=(this.positions[ticker]||0)+shares;} rebalance(prices,target,date){const total=this.value(prices);for(const [t,w]of Object.entries(target)){const diff=total*w-(this.positions[t]||0)*prices[t];if(diff<0)this.trade(t,-diff/prices[t]*-1,prices[t],date);}for(const [t,w]of Object.entries(target)){const diff=total*w-(this.positions[t]||0)*prices[t];if(diff>0)this.trade(t,diff/prices[t],prices[t],date);}} start(target,days,date,reason){if(this.sameTarget(target))return false;this.pending={...target};this.remaining=days;this.activeRebalance={Date:date,Target:{...target},ExecutionDays:days,Reason:reason};this.rebalances.push(this.activeRebalance);return true;} update(prices,date){if(!this.pending)return;const current=this.weights(prices);if(this.activeRebalance&&!this.activeRebalance.PreWeights){this.activeRebalance.ExecutionDate=date;this.activeRebalance.PreWeights={...current};}this.rebalance(prices,Object.fromEntries(Object.entries(this.pending).map(([t,w])=>[t,current[t]+(w-current[t])/this.remaining])),date);if(--this.remaining===0){this.pending=null;this.activeRebalance=null;}} record(date,prices,state){this.history.push({date,value:this.value(prices),weights:this.weights(prices),state,costs:this.costs});} }
-class Declarative { constructor(def){this.def=def;this.state={};this.previous={};this.changed=new Set;this.candidates={};this.lastState={};this.lastRebalance={};for(const [k,v]of Object.entries(def.state||{}))this.state[k]=typeof v.initial==='string'&&v.initial.endsWith('%')?pct(v.initial):v.initial;this.first=true;} context(market,portfolio,target){const weights=portfolio.weights(Object.fromEntries(Object.entries(market).map(([t,r])=>[t,r.close]))),weightDeviation=ticker=>{ticker=String(ticker);if(!target||!Object.prototype.hasOwnProperty.call(target,ticker))throw Error(`weight_deviation() 목표 자산을 확인할 수 없습니다: ${ticker}`);return Number(weights[ticker]||0)-Number(target[ticker]);};return {market,state:this.state,variables:this.variables||{},parameters:this.def.parameters||{},portfolio:{weight:weights},changed:(x)=>this.changed.has(stateName(x)),previous:(x)=>this.previous[stateName(x)],targetDeviation:()=>Math.max(...Object.entries(target||{}).map(([t,w])=>Math.abs((weights[t]||0)-w)),0),weightDeviation};} step(date,market,portfolio){this.variables={};let ctx=this.context(market,portfolio);for(const [k,v]of Object.entries(this.def.variables||{}))this.variables[k]=evaluate(v,ctx);this.previous={...this.state};this.changed=new Set();for(const [name,config]of Object.entries(this.def.state||{})){const p=period(date,config.check);if(this.lastState[name]===p)continue;this.lastState[name]=p;ctx=this.context(market,portfolio);let selected=(config.rules||[]).find(rule=>rule.otherwise||evaluate(rule.when,ctx));if(!selected){delete this.candidates[name];continue;}let desired=selected.set;desired=typeof desired==='string'&&desired.startsWith('=')?evaluate(desired,ctx):(typeof desired==='string'&&desired.endsWith('%')?pct(desired):desired);if(desired===this.state[name]){delete this.candidates[name];continue;}const candidate=this.candidates[name],days=candidate&&candidate.value===desired?candidate.days+1:1;if(days>=Number(selected.confirm||1)){this.state[name]=desired;this.changed.add(name);delete this.candidates[name];}else this.candidates[name]={value:desired,days};}
-      ctx=this.context(market,portfolio);let weights;for(const rule of this.def.target){if(!rule.when||evaluate(rule.when,ctx)){weights={};for(const [t,v]of Object.entries(rule.weights))weights[t]=typeof v==='string'&&/^\s*\d+(\.\d+)?%\s*$/.test(v)?pct(v):Number(evaluate(v,ctx));break;}}if(!weights)throw Error('목표 비중 규칙이 없습니다.');ctx=this.context(market,portfolio,weights);let rebalance=false,days;for(let i=0;i<(this.def.rebalance||[]).length;i++){const rule=this.def.rebalance[i],p=period(date,rule.check);const prior=this.lastRebalance[i];this.lastRebalance[i]=p;if(this.first||p===prior)continue;if(evaluate(rule.when,ctx)){rebalance=true;days=Number(rule.days===undefined?1:evaluate(rule.days,ctx));break;}}this.first=false;return {target:weights,rebalance,days:days||Number(evaluate((this.def.execution||{}).days||1,ctx)),state:this.state.market_mode||this.state.defense_mode||''};} }
+class Declarative { constructor(def){this.def=compileSeries(def).compiled;this.state={};this.previous={};this.changed=new Set;this.candidates={};this.lastState={};this.lastRebalance={};for(const [k,v]of Object.entries(def.state||{}))this.state[k]=typeof v.initial==='string'&&v.initial.endsWith('%')?pct(v.initial):v.initial;this.first=true;} context(market,portfolio,target){const weights=portfolio.weights(Object.fromEntries(Object.entries(market).map(([t,r])=>[t,r.close]))),weightDeviation=ticker=>{ticker=String(ticker);if(!target||!Object.prototype.hasOwnProperty.call(target,ticker))throw Error(`weight_deviation() 목표 자산을 확인할 수 없습니다: ${ticker}`);return Number(weights[ticker]||0)-Number(target[ticker]);};return {market,state:this.state,variables:this.variables||{},parameters:this.def.parameters||{},portfolio:{weight:weights},changed:(x)=>this.changed.has(stateName(x)),previous:(x)=>this.previous[stateName(x)],targetDeviation:()=>Math.max(...Object.entries(target||{}).map(([t,w])=>Math.abs((weights[t]||0)-w)),0),weightDeviation};} step(date,market,portfolio){this.variables={};let ctx=this.context(market,portfolio);for(const [k,v]of Object.entries(this.def.variables||{}))this.variables[k]=evaluate(v,ctx);this.previous={...this.state};this.changed=new Set();for(const [name,config]of Object.entries(this.def.state||{})){const p=period(date,config.check);if(this.lastState[name]===p)continue;this.lastState[name]=p;ctx=this.context(market,portfolio);let selected=(config.rules||[]).find(rule=>rule.otherwise||evaluate(rule.when,ctx));if(!selected){delete this.candidates[name];continue;}let desired=selected.set;desired=typeof desired==='string'&&desired.startsWith('=')?evaluate(desired,ctx):(typeof desired==='string'&&desired.endsWith('%')?pct(desired):desired);if(desired===this.state[name]){delete this.candidates[name];continue;}const candidate=this.candidates[name],days=candidate&&candidate.value===desired?candidate.days+1:1;if(days>=Number(selected.confirm||1)){this.state[name]=desired;this.changed.add(name);delete this.candidates[name];}else this.candidates[name]={value:desired,days};}
+      ctx=this.context(market,portfolio);let weights;for(const rule of this.def.target){if(!rule.when||evaluate(rule.when,ctx)){weights={};for(const [t,v]of Object.entries(rule.weights))weights[t]=typeof v==='string'&&/^\s*\d+(\.\d+)?%\s*$/.test(v)?pct(v):Number(evaluate(v,ctx));break;}}if(!weights)throw Error('목표 비중 규칙이 없습니다.');ctx=this.context(market,portfolio,weights);
+    // During gaps in the execution calendar, signal state advances each day.
+    // Rebalance predicates compare with the last tradable close.
+    if(market.signalOnly)this.beforeGap??=this.previous;
+    else if(this.beforeGap){
+      this.previous=this.beforeGap;
+      this.changed=new Set(Object.keys(this.state).filter(k=>this.state[k]!==this.previous[k]));
+      delete this.beforeGap;
+    }
+    let rebalance=false,days;for(let i=0;i<(this.def.rebalance||[]).length;i++){const rule=this.def.rebalance[i],p=period(date,rule.check);const prior=this.lastRebalance[i];this.lastRebalance[i]=p;if(this.first||p===prior)continue;if(evaluate(rule.when,ctx)){rebalance=true;days=Number(rule.days===undefined?1:evaluate(rule.days,ctx));break;}}this.first=false;return {target:weights,rebalance,days:days||Number(evaluate((this.def.execution||{}).days||1,ctx)),state:this.state.market_mode||this.state.defense_mode||''};} }
 function rotationNumber(value){const number=Number(value);return Number.isFinite(number)?number:null;}
 function sameRotationMix(left,right){const keys=new Set([...Object.keys(left||{}),...Object.keys(right||{})]);return[...keys].every(key=>Math.abs((left?.[key]||0)-(right?.[key]||0))<=1e-12);}
 function selectRotation(rotation,market){const sleeve=String(rotation.sleeve),cash=market[sleeve]||{},cashValues=Object.fromEntries(['roc60','roc120','roc252'].map(field=>[field,rotationNumber(cash[field])])),details={};if(Object.values(cashValues).some(value=>value===null))return{mix:{[sleeve]:1},selected:[],details};const winners=new Map();for(const candidate of rotation.candidates||[]){const ticker=String(candidate.ticker),row=market[ticker]||{},values=Object.fromEntries(['close','ema200','roc60','roc120','roc252','vol60'].map(field=>[field,rotationNumber(row[field])])),reasons=[];if(Object.values(values).some(value=>value===null))reasons.push('필수 추세 지표 부족');else if(values.close<=values.ema200)reasons.push('가격이 EMA200 아래');else if(values.roc60<=cashValues.roc60)reasons.push('3개월 수익률이 현금 슬리브 이하');else if(values.vol60<=0)reasons.push('변동성 계산 불가');if(reasons.length){details[ticker]={eligible:false,reasons};continue;}const score=.5*(values.roc60-cashValues.roc60)+.3*(values.roc120-cashValues.roc120)+.2*(values.roc252-cashValues.roc252);details[ticker]={eligible:true,score,volatility:values.vol60,roc60_excess:values.roc60-cashValues.roc60,roc120_excess:values.roc120-cashValues.roc120,roc252_excess:values.roc252-cashValues.roc252,reasons:['EMA200 상단','3개월 수익률 현금 초과']};const prior=winners.get(String(candidate.group));if(!prior||score>prior.score)winners.set(String(candidate.group),{...candidate,score});}const selectedConfig=[...winners.values()].sort((left,right)=>right.score-left.score).slice(0,Number(rotation.top_n??2)),selectedTickers=new Set(selectedConfig.map(candidate=>String(candidate.ticker))),winnerTickers=new Set([...winners.values()].map(candidate=>String(candidate.ticker)));for(const[ticker,detail]of Object.entries(details))if(detail.eligible)detail.selection_status=selectedTickers.has(ticker)?'선택':winnerTickers.has(ticker)?'상위 선택 수 밖':'같은 그룹 내 점수 열위';if(!selectedConfig.length)return{mix:{[sleeve]:1},selected:[],details};const inverse=Object.fromEntries(selectedConfig.map(candidate=>[candidate.ticker,1/details[candidate.ticker].volatility])),total=Object.values(inverse).reduce((sum,value)=>sum+value,0),maxSingle=pct(rotation.max_single_sleeve_share??.5),maxGold=pct(rotation.max_gold_sleeve_share??.3),maxEquity=pct(rotation.max_equity_sleeve_share??.3),mix={};let allocated=0,equity=0;for(const candidate of selectedConfig){const ticker=String(candidate.ticker),assetClass=String(candidate.asset_class),capacity=assetClass==='GOLD'?Math.min(maxSingle,maxGold):assetClass==='EQUITY'?Math.min(maxSingle,Math.max(0,maxEquity-equity)):maxSingle,share=Math.min(inverse[ticker]/total,capacity);if(share<=1e-12)continue;mix[ticker]=share;allocated+=share;if(assetClass==='EQUITY')equity+=share;}mix[sleeve]=Math.max(0,1-allocated);return{mix,selected:selectedConfig.map(candidate=>String(candidate.ticker)).filter(ticker=>ticker in mix),details};}
@@ -1018,7 +904,7 @@ const FX_TICKER_BY_SUFFIX = {'.KS': 'KRW=X', '.KQ': 'KRW=X'};
 const TDF2050_PROXY_COMPONENT_WEIGHTS = {SPY:.4081,VXUS:.3339,BND:.258};
 const KRW_ADJUSTED_SUFFIX = '_KRW';
 const DATA_PROXY_TICKER_PATTERN = /^[A-Z0-9_.^=:-]{1,24}$/;
-const KNOWN_MARKET_FIELDS = new Set(['k01','k02','k03','k04','k05','k06','open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
+const KNOWN_MARKET_FIELDS = new Set(['open','high','low','close','volume','ma20','ma55','ma120','ma200','ema20','ema55','ema120','ema200','rsi14','disparity60','macd','macd_signal','macd_hist','stoch_k','stoch_d','roc5','roc20','roc40','roc60','roc90','roc120','roc252','ema20_slope5','ema200_slope20','drawdown20','drawdown60','drawdown120','tr','atr','atr60','atr_pct','bb_middle','bb_upper','bb_lower','vol20','vol60','mdd252','valuation_score']);
 function definitionById(id, all=definitions){return all.find(item=>item?.strategy?.id===id)||null;}
 function krwAdjustedBaseTicker(ticker){const value=String(ticker||'').toUpperCase();return value.endsWith(KRW_ADJUSTED_SUFFIX)?value.slice(0,-KRW_ADJUSTED_SUFFIX.length):null;}
 function isKrwAdjustedTicker(ticker){return Boolean(krwAdjustedBaseTicker(ticker));}
@@ -1029,7 +915,8 @@ function strategyDependencies(def, all=definitions, seen=new Set()){
   if(seen.has(def.strategy.id))throw Error(`source 전략이 순환 참조합니다: ${def.strategy.id}`);
   const nextSeen=new Set([...seen,def.strategy.id]),source=def.source?definitionById(def.source,all):def;
   if(!source)throw Error(`source 전략을 찾을 수 없습니다: ${def.source}`);
-  if(['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1','kospi-k06-v1'].includes(source.signal_model))return {calculation:source,tickers:def.source?['^KS11',...Object.values(def.products).flatMap(item=>Object.keys(item))]:source.assets.required.includes('BIL')?['^KS11','BIL','KRW=X']:[...source.assets.required]};
+  if(def.source&&source.valuation?.currency==='KRW'&&source.assets.required.every(t=>def.products?.[t])&&source.assets.required.some(t=>t.startsWith('^')))
+    return {calculation:source,tickers:[...new Set([...source.assets.required.filter(t=>t.startsWith('^')),...(source.assets.observations||[]),...Object.values(def.products).flatMap(item=>Object.keys(item))])]};
   const base=def.source?strategyDependencies(source,all,nextSeen):{calculation:source,tickers:[...(source.assets?.required||[]),...(source.assets?.observations||[])]};
   const tickers=[...new Set([...base.tickers,...Object.values(def.products||{}).flatMap(value=>Object.keys(value||{}))])];
   if(base.calculation.valuation?.fx_ticker)tickers.push(base.calculation.valuation.fx_ticker);
@@ -1078,7 +965,7 @@ async function fetchProxyTickerData(data,tickers,historyStart=null,includeLabels
   for(const ticker of [...new Set(tickers.filter(isDataProxyTicker))]){
     const rows=data[ticker]||[],earliest=earliestCachedDate(rows);
     const kospiStart=tickers.includes('^KS11')&&({'^KS11':'1996-12-11','KRW_CASH':'1996-12-11'})[ticker];
-    const requiredStart=kospiStart&&(!earliest||earliest>kospiStart)?kospiStart:
+    const requiredStart=ticker==='^NDX'&&(!earliest||earliest>'2004-01-02')?'2004-01-02':kospiStart&&(!earliest||earliest>kospiStart)?kospiStart:
       ticker==='488770.KS'&&earliest>'2024-08-06'?'2024-08-01':
       historyStart&&(!earliest||earliest>historyStart)?historyStart:null;
     if(!refresh&&!includeLabels&&!requiredStart&&rows.length&&now-(proxyTickerFreshness.get(ticker)||0)<PROXY_REFRESH_INTERVAL_MS)continue;
@@ -1226,10 +1113,14 @@ runWithData=function(def,data,availableDefinitions=definitions,options={}){
   // source signals still use the source market, while target_deviation() sees
   // the aggregated KRW market values of the mapped products.
   const removeFx=mappedToKrwProducts?false:calculation.valuation?.currency==='USD'?true:calculation.valuation?false:(options.removeFx??true),optional=rotationOptionalTickers(def,availableDefinitions);
-  const valued=applyValuationData(calculation,data),rows=['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1','kospi-k06-v1'].includes(calculation.signal_model)?kospiSessions(data,validation.tickers):recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
+  const inputs=preparePriceIndicators(data,validation.tickers,validation.fields,'',{},calculation);
+  const valued=applyValuationData(calculation,inputs.data),rows=recordsFor(validation.tickers,valued,optional).filter(row=>validation.tickers.every(ticker=>optional.has(ticker)||[...(validation.fields[ticker]||[])].every(field=>Number.isFinite(Number(row.market[ticker]?.[field])))));
   if(!rows.length)throw Error('지표 초기 계산 구간 이후에 공통 거래일이 남아 있지 않습니다.');
+  inputs.attach(rows,marketRow,calculation.assets.observations);
   const runtime=resolve(def,all,removeFx),portfolio=new Portfolio();
-  for(const row of rows){portfolio.update(portfolioPrices(row.market,'open',removeFx,holdings),row.date);const signal=runtime.step(row.date,row.market,portfolio);if(!portfolio.history.length)portfolio.start(signal.target,signal.days,row.date,signal.reason||'INITIAL');else if(signal.rebalance)portfolio.start(signal.target,signal.days,row.date,signal.reason||'RULE');portfolio.record(row.date,portfolioPrices(row.market,'close',removeFx,holdings),signal.state);}
+  for(const row of rows){portfolio.update(portfolioPrices(row.market,'open',removeFx,holdings),row.date);
+    for(const prior of row.warmup||[])runtime.step(prior.date,prior.market,portfolio);
+    const signal=runtime.step(row.date,row.market,portfolio);if(!portfolio.history.length)portfolio.start(signal.target,signal.days,row.date,signal.reason||'INITIAL');else if(signal.rebalance)portfolio.start(signal.target,signal.days,row.date,signal.reason||'RULE');portfolio.record(row.date,portfolioPrices(row.market,'close',removeFx,holdings),signal.state);}
   const events=new Map(portfolio.rebalances.map(event=>[event.ExecutionDate||event.Date,event]));
   return validateCalculatedHistory(portfolio.history.map(row=>{const event=events.get(row.date);return event?{...row,target:event.Target,preWeights:event.PreWeights||null,executionDays:event.ExecutionDays,reason:event.Reason}:row;}));
 };
@@ -1249,7 +1140,7 @@ function backgroundRun(def,data,all){
     `const KRW_ADJUSTED_SUFFIX=${JSON.stringify(KRW_ADJUSTED_SUFFIX)};`,
     `const KNOWN_MARKET_FIELDS=new Set(${JSON.stringify([...KNOWN_MARKET_FIELDS])});`,
     `const SIMPLE_ROTATION_ASSET_CLASSES=${JSON.stringify(SIMPLE_ROTATION_ASSET_CLASSES)};`,
-    ...(typeof kospiSessions==='function'?[kospiSessions]:[]),
+    compileSeries,preparePriceIndicators,
     definitionById,tickerFxRate,krwAdjustedBaseTicker,isKrwAdjustedTicker,strategyDependencies,expressionStrings,requiredMarketFields,
     `const simpleRotationValidator=${simpleRotationValidator.toString()};`,normalizeSimpleRotation,normalizeAutomaticValuation,validateStrategy,
     pct,normalizeExpr,evaluate,period,recordsFor,marketRow,stateName,rotationNumber,sameRotationMix,selectRotation,rotationExplanation,installRotation,installRotationStability,installRotationSuspension,installFinalTargetRebalance,browserNotificationPolicy,installBrowserNotificationContext,installBrowserNotificationRecording,applyRotationRiskCap,installRotationRiskCap,rollingMeanSeries,rollingStdSeries,rollingExtremeSeries,emaValues,addStrategyIndicators,applyValuationData,portfolioPrices,strategyHoldingTickers,valuationWeightPortfolio,resolve,Portfolio,Declarative,rotationOptionalTickers,validateCalculatedHistory,runWithMixedValuation,runWithData
@@ -1569,7 +1460,7 @@ function populateAnalysisPeriod(full=false){
     .sort();
   if(!dates.length)return;
   const start=$('start-date'),end=$('end-date'),first=dates[0],last=dates.at(-1);
-  const kospi=[...dashboardResults.values()].find(([def])=>['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1','kospi-k06-v1'].includes(def.signal_model));
+  const kospi=[...dashboardResults.values()].find(([def])=>def.assets?.required?.includes('^KS11'));
   const previous=loadUiState();
   const availableFrom=kospi?.[1][0]?.date;
   if(full || (availableFrom && (!previous.kospiHistoryFrom || availableFrom<previous.kospiHistoryFrom))){
@@ -2991,7 +2882,7 @@ if(detailCurrencyToggle){
 function syncDetailCurrencyChoice(){
   const toggle=$('detail-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('detail-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1','kospi-k06-v1'].includes(definition?.signal_model),label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||definition?.assets?.required?.includes('^KS11'),label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;detailFxHistories.clear();}
@@ -2999,7 +2890,7 @@ function syncDetailCurrencyChoice(){
 function syncIndicatorCurrencyChoice(){
   const toggle=$('indicator-remove-fx'),definition=definitions.find(item=>item.strategy.id===$('indicator-strategy')?.value);
   if(!toggle)return;
-  const productMapped=Boolean(definition?.source)||['kospi-k01-v1','kospi-k02-v1','kospi-k03-v1','kospi-k04-v1','kospi-k05-v1','kospi-k06-v1'].includes(definition?.signal_model),label=toggle.closest('label');
+  const productMapped=Boolean(definition?.source)||definition?.assets?.required?.includes('^KS11'),label=toggle.closest('label');
   toggle.disabled=productMapped;
   if(label){label.hidden=productMapped;label.style.display=productMapped?'none':'';}
   if(productMapped){toggle.checked=false;indicatorFxHistories.clear();}

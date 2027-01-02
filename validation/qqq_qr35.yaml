@@ -1,0 +1,24 @@
+parameters:
+  days: 5
+  limit: 0.05
+  gap: -0.03
+  band: 0.05
+  width: 0.03
+variables:
+  time: "=clamp(1 - state.age / parameters.days, 0, 1)"
+  trail: "=clamp(1 - state.draw / parameters.limit, 0, 1)"
+  support: "=clamp(1 + (state.gap - parameters.gap) / parameters.width, 0, 1)"
+  intact: "=count(state.gap >= parameters.gap)"
+  above: "=count(state.gap >= 0)"
+retain:
+  bridge: "=variables.time * variables.support * clamp(state.level / max(0.001, state.before), 0, 1) * count(state.level > state.prior)"
+  A: "=state.expired * variables.intact"
+  B: "=variables.time"
+  C: "=variables.trail"
+  D: "=variables.above"
+  E: "=variables.time * variables.support"
+  expiry: "=state.expired * variables.time * variables.support"
+  positive: "=state.expired * variables.above"
+  cautious: "=state.expired * variables.trail * variables.above"
+policy:
+  desired: "=state.goal + (state.before - state.goal) * state.keep"

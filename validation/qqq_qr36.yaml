@@ -1,0 +1,21 @@
+# Research only. Use Q02 trigger dates. Compare sizing on the initial warning close.
+parameters:
+  cap: 0.4
+  band: 0.05
+  vol_scale: 0.02
+  risk_scale: 2
+  strength: 0.10
+  high_vol: 0.015
+variables:
+  peak: "=highest(roc(NDX.close, 20), 11)"
+  loss: "=variables.peak - roc(NDX.close, 20)"
+  risk: "=max(0.001, std(log_return(NDX.close), 20) * sqrt(20))"
+  short: "=highest(roc(NDX.close, 10), 11) - roc(NDX.close, 10)"
+  long: "=highest(roc(NDX.close, 40), 11) - roc(NDX.close, 40)"
+  ordinary: "=min(parameters.cap, 0.6 * clamp(variables.loss / parameters.strength, 0, 1))"
+size:
+  B: "=variables.ordinary * clamp(variables.peak / parameters.strength, 0, 1)"
+  C: "=parameters.cap * clamp(variables.loss / (parameters.risk_scale * variables.risk), 0, 1)"
+  E: "=min(parameters.cap, 0.6 * (variables.short + variables.loss + variables.long) / (3 * parameters.strength))"
+release:
+  D: "=clamp((state.peak - state.momentum) / state.loss, 0, 1)"

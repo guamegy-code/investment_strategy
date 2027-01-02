@@ -1,0 +1,39 @@
+# Research only. Every standalone signal uses NDX through the current close.
+parameters:
+  fast: 20
+  mid: 60
+  slow: 120
+  long: 240
+  dip: 5
+  budget: 0.20
+  buffer: 0.03
+  drawdown: 0.20
+  recovery: 0.10
+  band: 0.10
+  scale: 2
+variables:
+  vol: "=max(0.0001, rms(log_return(NDX.close), parameters.mid))"
+  fast: "=clamp(0.5 + sma_gap(NDX.close, parameters.mid) / (parameters.scale * variables.vol * sqrt(parameters.fast)), 0, 1)"
+  middle: "=clamp(0.5 + sma_gap(NDX.close, parameters.slow) / (parameters.scale * variables.vol * sqrt(parameters.fast)), 0, 1)"
+  slow: "=clamp(0.5 + sma_gap(NDX.close, parameters.long) / (parameters.scale * variables.vol * sqrt(parameters.fast)), 0, 1)"
+  trend: "=(variables.fast + variables.middle + variables.slow) / 3"
+  loss: "=clamp(0 - roc(NDX.close, parameters.fast) / (variables.vol * sqrt(parameters.fast)), 0, 1)"
+  rebound: "=clamp((NDX.close / lowest(NDX.close, parameters.fast) - 1) / (variables.vol * sqrt(parameters.fast)), 0, 1)"
+  dip: "=clamp(0 - roc(NDX.close, parameters.dip) / (variables.vol * sqrt(parameters.dip)), 0, 1)"
+  channel: "=clamp((NDX.close - lowest(NDX.close, parameters.slow)) / max(0.0001, highest(NDX.close, parameters.slow) - lowest(NDX.close, parameters.slow)), 0, 1)"
+  momentum: "=(count(roc(NDX.close, parameters.mid) > 0) + count(roc(NDX.close, parameters.slow) > 0) + count(roc(NDX.close, parameters.long) > 0)) / 3"
+weights:
+  A: "=variables.trend"
+  B: "=clamp(parameters.budget / max(0.0001, state.downside), 0, 1)"
+  C: "=variables.slow * (1 - (1 - variables.slow) * variables.loss)"
+  D: "=variables.trend + (1 - variables.trend) * variables.rebound * variables.fast"
+  F: "=0.5 + 0.5 * variables.dip"
+  G: "=variables.channel"
+  H: "=variables.momentum"
+  I: "=state.breakout"
+  J: "=state.breakout * (0.5 + 0.5 * variables.dip)"
+  K: "=state.cross"
+  L: "=state.buffer"
+  M: "=state.recovery"
+  N: "=state.vote"
+  O: "=state.regime"

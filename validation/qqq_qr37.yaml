@@ -1,0 +1,12 @@
+﻿# All inputs end on the confirmation close. Larger scores indicate stronger defense.
+parameters:
+  trend: 20
+  recent: 5
+  minimum: 0.5
+score:
+  B: "=clamp((1 - state.efficiency) / 2, 0, 1)"
+  C: "=state.down_share"
+  D: "=(state.persistence + clamp(0.5 + state.acceleration / 2, 0, 1)) / 2"
+  E: "=(variables.B + variables.C + variables.D) / 3"
+policy:
+  factor: "=parameters.minimum + (1 - parameters.minimum) * state.score"

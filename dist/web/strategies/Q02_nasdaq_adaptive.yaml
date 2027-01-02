@@ -1,0 +1,232 @@
+strategy:
+  id: q02-nasdaq-adaptive
+  name: "Q02 · 나스닥 100 변동성 적응형 방어 [QQQ·BIL]"
+  version: 1
+  dsl_version: 1
+  enabled: true
+
+# 미국 매 거래일 나스닥100 종가로 평가하고 다음 공통 거래일 시가에 체결한다.
+assets:
+  required: [QQQ, BIL]
+  observations: [^NDX]
+  risk: [QQQ]
+valuation:
+  currency: USD
+parameters:
+  trend_days: 24
+  long_days: 240
+  max_multiplier: 2
+  rebalance_band: 0.05
+  vol_scale: 0.02
+variables:
+  # 일간 로그수익률의 RMS를 24거래일 기준으로 환산한다.
+  scale: "=rms(log_return(NDX.close), parameters.long_days) * sqrt(parameters.trend_days)"
+  # 변동성이 0이면 이격도와 하락 속도도 0이다.
+  divisor: "=variables.scale + count(variables.scale == 0)"
+  gap: "=(sma(NDX.close, parameters.trend_days) / sma(NDX.close, parameters.long_days) - 1) / variables.divisor"
+  decline: "=clamp((lag(sma(NDX.close, parameters.trend_days), parameters.trend_days) / sma(NDX.close, parameters.trend_days) - 1) / variables.divisor, 0, 1)"
+  # variables는 상태 갱신 전 계산하므로 오늘까지의 하회 일수를 구한다.
+  days_below: "=(state.below + 1) * count(sma(NDX.close, parameters.trend_days) < sma(NDX.close, parameters.long_days))"
+  multiplier: "=min(parameters.max_multiplier, variables.days_below / parameters.trend_days + variables.decline * clamp(-variables.gap, 0, 1))"
+  candidate: "=clamp(1 + min(0, variables.gap) * variables.multiplier, 0, 1)"
+  age: "=(state.age + 1) * count(variables.candidate < 1)"
+  sd: "=std(log_return(NDX.close), 20)"
+  fast: "=roc(NDX.close, 5)"
+  momentum: "=roc(NDX.close, 20)"
+  peak: "=highest(roc(NDX.close, 20), 11)"
+  risk: "=max(0.001, variables.sd * sqrt(5))"
+  drop: "=0 - 10 * sma(log_return(NDX.close), 10) / max(0.000000001, rms(log_return(NDX.close), 240) * sqrt(10))"
+  regime: "=0.1 + 0.9 / (1 + exp(-4 * (variables.momentum - 0.03) / max(0.0001, rms(log_return(NDX.close), 20) * sqrt(20))))"
+  defend: "=count(variables.age >= 24 and variables.candidate > 0 and variables.candidate < 1)"
+  base: "=variables.candidate * (1 - variables.defend * (1 - variables.regime))"
+  half_life: "=1 + 6 * count(variables.base < state.level) * (1 - variables.defend * (1 - variables.regime))"
+  smooth: "=variables.base + (state.level - variables.base) * exp(-0.6931471805599453 / variables.half_life)"
+  low: "=lowest(NDX.close, 120)"
+  high: "=peak_before_low(NDX.close, 120)"
+  elapsed: "=bars_since_low(NDX.close, 120)"
+  rebound: "=clamp((NDX.close - variables.low) / max(0.000000001, variables.high - variables.low), 0, 1)"
+  ema: "=ema(NDX.close, 20)"
+  rank200: "=percentile_rank(sma_gap(NDX.close, 200), 756, -1)"
+  peak200: "=highest(percentile_rank(sma_gap(NDX.close, 200), 756, -1), 63)"
+  loss200: "=variables.peak200 - variables.rank200"
+  rank120: "=percentile_rank(sma_gap(NDX.close, 120), 756, -1)"
+  peak120: "=highest(percentile_rank(sma_gap(NDX.close, 120), 756, -1), 63)"
+  loss120: "=variables.peak120 - variables.rank120"
+state:
+  below:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=variables.days_below"
+  age:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=variables.age"
+  level:
+    initial: 1
+    rules:
+      - when: abs(variables.smooth - variables.base) < 0.005
+        set: "=variables.base"
+      - otherwise: true
+        set: "=variables.smooth"
+  streak:
+    initial: 0
+    rules:
+      - when: 1 - variables.low / variables.high >= 0.15 and variables.elapsed > 0 and variables.elapsed <= 40 and NDX.close / ema(NDX.close, 55) - 1 >= -0.03
+        set: "=state.streak + 1"
+      - otherwise: true
+        set: 0
+  floor:
+    initial: 0
+    rules:
+      - when: state.streak > 0 and (state.streak >= 3 or variables.sd >= 0.025) and variables.rebound >= 0.005
+        set: "=variables.rebound"
+      - otherwise: true
+        set: 0
+  desired:
+    initial: 1
+    rules:
+      - otherwise: true
+        set: "=max(state.level, state.floor)"
+  trend:
+    initial: 1
+    rules:
+      - when: state.desired == 0 or state.desired == 1 or abs(state.desired - state.trend) >= 0.15
+        set: "=state.desired"
+  # 상승 탄력 둔화 다음 날 확인 후 최대 40% 축소
+  drop:
+    initial: 0
+    rules:
+      - otherwise: true
+        set: "=variables.drop"
+  fade_days:
+    initial: 0
+    rules:
+      - when: state.trend != 1 or previous(state.trend) != 1 or state.drop >= 3 or previous(state.drop) >= 3 or variables.fast >= 0.02
+        set: 0
+      - when: state.fade_days > 0 and state.fade_days < 10
+        set: "=state.fade_days + 1"
+      - when: variables.momentum < 0.02 and variables.fast < 0 and variables.peak >= 0.05
+        set: 1
+      - otherwise: true
+        set: 0
+  fade:
+    initial: 0
+    rules:
+      - when: state.fade_days == 1
+        set: "=min(0.4, 0.6 * clamp((variables.peak - variables.momentum) / 0.1, 0, 1))"
+  linked:
+    initial: 0
+    rules:
+      - when: state.fade_days <= 1
+        set: 0
+      - when: state.fade_days == 2
+        set: "=count(NDX.close <= lag(NDX.close, 1))"
+  entry:
+    initial: 1
+    rules:
+      - when: state.linked == 1 and previous(state.linked) == 0
+        set: "=NDX.close"
+  risk:
+    initial: 1
+    rules:
+      - when: state.linked == 1 and previous(state.linked) == 0
+        set: "=variables.risk"
+  amount:
+    initial: 1
+    rules:
+      - when: state.linked == 1 and previous(state.linked) == 0
+        set: "=state.fade"
+  restored:
+    initial: 1
+    rules:
+      - when: state.linked == 1
+        set: "=1 - state.amount"
+      - when: state.trend == 1 and previous(state.linked) == 1
+        set: "=1 - state.amount * (1 - clamp((NDX.close / state.entry - 1) / state.risk, 0, 1)) * clamp(1 + variables.fast / variables.risk, 0, 1)"
+      - otherwise: true
+        set: "=state.trend"
+  # 경고 첫날만 상한 적용 여부를 결정하고 EMA 위 2일 후 해제
+  back:
+    initial: 0
+    rules:
+      - when: NDX.close > variables.ema
+        set: "=state.back + 1"
+      - otherwise: true
+        set: 0
+  weak200:
+    initial: 0
+    rules:
+      - when: lag(percentile_rank(sma_gap(NDX.close, 200), 756, -1), 63) >= 0 and variables.peak200 >= 65 and variables.loss200 >= 25 and NDX.close < variables.ema and variables.momentum < 0
+        set: "=state.weak200 + 1"
+      - otherwise: true
+        set: 0
+  cap200:
+    initial: 1
+    rules:
+      - when: state.back >= 2
+        set: 1
+      - when: state.cap200 == 1 and state.weak200 >= 6
+        set: "=1 - 0.4 * clamp(variables.loss200 / 50, 0, 1)"
+  limit200:
+    initial: 1
+    rules:
+      - when: state.cap200 == 1
+        set: 1
+      - when: previous(state.cap200) == 1 and (state.linked == 1)
+        set: "=state.cap200"
+  weight200:
+    initial: 1
+    rules:
+      - otherwise: true
+        set: "=min(state.restored, state.limit200)"
+  weak120:
+    initial: 0
+    rules:
+      - when: lag(percentile_rank(sma_gap(NDX.close, 120), 756, -1), 63) >= 0 and variables.peak120 >= 65 and variables.loss120 >= 25 and NDX.close < variables.ema and variables.momentum < 0
+        set: "=state.weak120 + 1"
+      - otherwise: true
+        set: 0
+  cap120:
+    initial: 1
+    rules:
+      - when: state.back >= 2
+        set: 1
+      - when: state.cap120 == 1 and state.weak120 >= 6
+        set: "=1 - 0.4 * clamp(variables.loss120 / 50, 0, 1)"
+  limit120:
+    initial: 1
+    rules:
+      - when: state.cap120 == 1
+        set: 1
+      - when: previous(state.cap120) == 1 and (state.linked == 1 or variables.sd >= 0.015)
+        set: "=state.cap120"
+  weight120:
+    initial: 1
+    rules:
+      - otherwise: true
+        set: "=min(state.restored, state.limit120)"
+  mix:
+    initial: 0
+    rules:
+      - when: previous(state.weight200) == previous(state.weight120)
+        set: "=clamp(variables.sd / parameters.vol_scale - 0.5, 0, 1)"
+  blend:
+    initial: 1
+    rules:
+      - otherwise: true
+        set: "=state.weight200 + state.mix * (state.weight120 - state.weight200)"
+  equity:
+    initial: 1
+    rules:
+      - when: state.blend == 0 or state.blend == 1 or abs(state.blend - state.equity) >= parameters.rebalance_band
+        set: "=state.blend"
+target:
+  - weights:
+      QQQ: state.equity
+      BIL: 1 - state.equity
+rebalance:
+  - when: changed(state.equity)
+execution:
+  days: 1

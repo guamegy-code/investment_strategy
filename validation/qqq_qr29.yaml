@@ -1,0 +1,39 @@
+﻿# QR29 연구용. an, cn은 QR28의 두 일별 목표다. 방어 강도는 두 목표가 갈라진 날 결정한다.
+parameters:
+  band: 0.05
+  depth_scale: 0.20
+  vol_scale: 0.02
+  credit_level: 1.8
+  credit_widen: 0.20
+  financial_loss: -0.08
+variables:
+  depth: "=1 - NDX.close / highest(NDX.close, 60)"
+  sd: "=std(log_return(NDX.close), 20)"
+  trend: "=NDX.close / ema(NDX.close, 200) - 1"
+  weak: "=clamp(-variables.trend / parameters.vol_scale, 0, 1)"
+  draw: "=clamp(variables.depth / parameters.depth_scale, 0, 1)"
+  surge: "=clamp(variables.sd / parameters.vol_scale - 0.5, 0, 1)"
+  pressure: "=(variables.draw + variables.surge + variables.weak) / 3"
+  stress: "=count(variables.pressure >= 0.5)"
+# 금융·신용 자료는 유사도 검증에만 사용한다.
+diagnostics:
+  warning: "=state.spread >= parameters.credit_level and state.widen >= parameters.credit_widen"
+  financial: "=state.relative <= parameters.financial_loss"
+mix:
+  AN: "=0"
+  CN: "=1"
+  M: "=0.5"
+  depth: "=variables.draw"
+  vol: "=variables.surge"
+  trend: "=variables.weak"
+  risk: "=variables.pressure"
+  confirm: "=variables.draw * variables.weak"
+  daily: "=variables.pressure"
+  lighter: "=variables.pressure / 2"
+policy:
+  target: "=state.an + state.mix * (state.cn - state.an)"
+  rebalance: "=variables.target == 0 or variables.target == 1 or abs(variables.target - state.previous) >= parameters.band"
+# 변동성 환산 폭과 주문 차이 문턱에 대한 민감도
+robustness:
+  scales: [0.015, 0.02, 0.025, 0.03]
+  bands: [0, 0.025, 0.05, 0.10]

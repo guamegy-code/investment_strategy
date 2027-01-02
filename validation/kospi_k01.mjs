@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {notificationEvaluation} from '../data-proxy/src/index.js';
-import {kospiSessions} from '../data-proxy/src/kospi.js';
+import {kospiSessions} from './kospi_reference.mjs';
 import {krwCashRows} from '../data-proxy/src/krw-cash.js';
 import {parseYaml,runStrategy,strategySnapshot,runStrategyIncremental,strategyTickers,selectNotificationAlerts} from '../data-proxy/src/strategy-runtime.js';
 import {J} from './kospi_k04.mjs';

@@ -1,0 +1,4 @@
+﻿trend: [0,6]
+credit: [1,2,3,4,5]
+valuation: []
+band: "target_deviation() >= 7.5% or weight_deviation('QQQ') <= -4%"

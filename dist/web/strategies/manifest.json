@@ -19,7 +19,7 @@
     "band-7030-tdf-valuation-credit-guard-no-topup-kodex-koact",
     "qqq-valuation-financial-credit-guard-no-topup"
   ],
-  "enabled_bundle": "enabled.4bc0243a8e1c.json",
+  "enabled_bundle": "enabled.82510c88b692.json",
   "results": {
     "profit-band-tdf2050": "../results/profit-band-tdf2050.260199001a21.json.gz"
   },
@@ -402,7 +402,7 @@
       "id": "k01-kospi-trend",
       "path": "K01_kospi_trend.yaml",
       "name": "K01 · KOSPI 추세 방어 [원화 단기금리]",
-      "version": 2,
+      "version": 3,
       "enabled": true
     },
     {
@@ -416,21 +416,21 @@
       "id": "k02-kospi-regime",
       "path": "K02_kospi_regime.yaml",
       "name": "K02 · KOSPI EMA200 추세 방어 [원화 단기금리]",
-      "version": 1,
+      "version": 2,
       "enabled": true
     },
     {
       "id": "k03-kospi-recovery",
       "path": "K03_kospi_recovery.yaml",
       "name": "K03 · KOSPI 조정 매수·회복 강화 [원화 단기금리]",
-      "version": 1,
+      "version": 2,
       "enabled": true
     },
     {
       "id": "k04-kospi-rebound",
       "path": "K04_kospi_rebound.yaml",
       "name": "K04 · KOSPI 국면 전환·급락 매수 [원화 단기금리]",
-      "version": 1,
+      "version": 2,
       "enabled": true
     },
     {
@@ -444,7 +444,7 @@
       "id": "k05-kospi-adaptive",
       "path": "K05_kospi_adaptive.yaml",
       "name": "K05 · KOSPI 추세 조절·분할 방어 [원화 단기금리]",
-      "version": 2,
+      "version": 3,
       "enabled": true
     },
     {
@@ -458,13 +458,48 @@
       "id": "k06-kospi-adaptive",
       "path": "K06_kospi_adaptive.yaml",
       "name": "K06 · KOSPI 변동성 조절·추세 방어 [원화 단기금리]",
-      "version": 1,
+      "version": 2,
       "enabled": true
     },
     {
       "id": "k06p-kospi-kodex",
       "path": "K06P_kospi_kodex.yaml",
       "name": "K06P · KOSPI 변동성 조절·추세 방어 [KODEX 코스피·머니마켓]",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "q01-nasdaq-trend",
+      "path": "Q01_nasdaq_trend.yaml",
+      "name": "Q01 · 나스닥 100 추세 방어 [QQQ·BIL]",
+      "version": 4,
+      "enabled": true
+    },
+    {
+      "id": "q02-nasdaq-adaptive",
+      "path": "Q02_nasdaq_adaptive.yaml",
+      "name": "Q02 · 나스닥 100 변동성 적응형 방어 [QQQ·BIL]",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "q03-qqq-distributed-defense",
+      "path": "Q03_qqq_distributed_defense.yaml",
+      "name": "Q03 · QQQ 분산 경고와 변동성 방어 [QQQ·BIL]",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "q04-qqq-trend-defense",
+      "path": "Q04_qqq_trend_defense.yaml",
+      "name": "Q04 · QQQ 추세 확인과 분산 방어 [QQQ·BIL]",
+      "version": 1,
+      "enabled": true
+    },
+    {
+      "id": "q05-qqq-credit-defense",
+      "path": "Q05_qqq_credit_defense.yaml",
+      "name": "Q05 · QQQ 신용위험 연동 방어 [QQQ·BIL]",
       "version": 1,
       "enabled": true
     }

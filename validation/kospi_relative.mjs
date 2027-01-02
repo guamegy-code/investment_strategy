@@ -1,7 +1,7 @@
-﻿import {readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';
 import assert from 'node:assert/strict';
-import {kospiSessions} from '../data-proxy/src/kospi.js';
+import {kospiSessions} from './kospi_reference.mjs';
 import {krwCashRows} from '../data-proxy/src/krw-cash.js';
 
 // Use the production fill engine without changing the deployed exports.

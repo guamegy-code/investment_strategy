@@ -1,0 +1,23 @@
+﻿credit_exit:
+  when: >
+    state.credit_guard == 'TRUE' and state.deep_guard == 'FALSE'
+    and QQQ.close > QQQ.ema55 and SPY.close > SPY.ema55
+    and variables.relative_roc20 > 0 and variables.credit_change20 <= 0
+  set: 'FALSE'
+  confirm: 5
+age:
+  initial: 0
+  rules:
+    - when: state.cash == 0
+      set: 0
+    - otherwise: true
+      set: "=state.age + 1"
+decay: "=1 - (1 - state.valuation_limit) * (1 - clamp((state.age - 20) / 40, 0, 1) * count(QQQ.close > QQQ.ema20))"
+bear: "0.5 * clamp(QQQ.roc20 / 10, 0, 1) * count(QQQ.close > QQQ.ema20 and state.deep_guard == 'FALSE' and state.financial_guard == 'FALSE')"
+credit_only: "state.structural_bear_mode == 'TRUE'"
+structure_only: "state.credit_guard == 'TRUE'"
+combined: >
+  state.valuation_limit
+  * (1 - 0.5 * count(state.credit_guard == 'TRUE' or state.structural_bear_mode == 'TRUE'))
+  * (1 - min(0.5, 0.4 * variables.ratio) * count(state.relative_defense == 'TRUE'))
+  * (1 - min(0.5, 0.2 * variables.ratio) * count(state.trend_mode == 'RECOVERY'))

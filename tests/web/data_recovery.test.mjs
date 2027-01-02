@@ -29,7 +29,7 @@ test('K01 expands old analysis dates once and respects subsequent custom periods
   let state={};
   const ctx=vm.createContext({$:id=>inputs[id],uiStateKey:'ui',loadUiState:()=>state,saveUiState(){},
     localStorage:{setItem:(_,v)=>{state=JSON.parse(v);}},
-    dashboardResults:new Map([['k01',[{signal_model:'kospi-k01-v1'},[{date:'2007-05-31'},{date:'2026-12-24'}]]]])});
+    dashboardResults:new Map([['k01',[{assets:{required:['^KS11','KRW_CASH']}},[{date:'2007-05-31'},{date:'2026-12-24'}]]]])});
   vm.runInContext(source.slice(source.indexOf('const DEFAULT_WEB_START_DATE='),source.indexOf('const periodAwareRunDashboard=')),ctx);
   ctx.populateAnalysisPeriod();
   assert.equal(inputs['start-date'].value,'2007-05-31');

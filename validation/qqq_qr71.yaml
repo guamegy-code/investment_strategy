@@ -1,0 +1,8 @@
+﻿# Only replace the BEAR target. Retain valuation ceiling and hard guards.
+limit: "min(state.valuation_limit, PART) * count(state.deep_guard == 'FALSE' and state.financial_guard == 'FALSE')"
+weights:
+  QR71: "0.5 * count(QQQ.roc60 > QQQ.roc20)"
+  QR72: "0.5 * clamp(1 + variables.relative_roc20 / 5, 0, 1) * clamp(1 - variables.credit_change20 / 0.30, 0, 1)"
+  QR73: "0.5 * count(variables.relative_roc20 >= 0)"
+  QR74: "0.5 * count(state.credit_guard == 'FALSE')"
+  QR74L: "0.25 * count(state.credit_guard == 'FALSE')"

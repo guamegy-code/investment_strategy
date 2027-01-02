@@ -1,0 +1,28 @@
+# Fraction of WARNING cash eligible for redeployment. Other guards remain unchanged.
+parameters:
+  credit_scale: 0.30
+  risk_days: 20
+variables:
+  credit: "=clamp(variables.credit_change20 / parameters.credit_scale, 0, 1)"
+  decline: "=clamp(1 - QQQ.close / max(0.001, state.peak_price), 0, 1)"
+  risk: "=max(0.001, rms(log_return(QQQ.close), parameters.risk_days) * sqrt(parameters.risk_days))"
+  momentum_loss: "=clamp(0 - roc(QQQ.close, 5) * 2 / variables.risk, 0, 1)"
+  stress: "=(variables.credit + variables.momentum_loss + variables.risk_off_score / 6) / 3"
+fraction:
+  A: "=0"
+  B: "=count(variables.risk_off_score < 5)"
+  C: "=clamp(variables.decline / (0 - parameters.drop_b + variables.risk), 0, 1)"
+  D: "=1 - variables.credit"
+  E: "=1 - variables.stress"
+# Counterfactuals at a warning close. Preserve the senior defensive rules.
+split:
+  hold: "count(state.defense_mode == 'WARNING') * (1 - portfolio.weight.QQQ)"
+  locked: "state.allow_buy"
+  memory:
+    initial: 0
+    rules:
+      - when: state.stage == 0 or state.defense_mode != 'WARNING'
+        set: 0
+      - when: previous(state.stage) == 0 or previous(state.defense_mode) != 'WARNING'
+        set: "=count(portfolio.weight.QQQ < 0.99)"
+  buy: "count(portfolio.weight.QQQ < 0.99)"

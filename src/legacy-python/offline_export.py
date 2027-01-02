@@ -350,16 +350,16 @@ def _shared_scripts() -> str:
     directory = PROJECT_ROOT / "data-proxy" / "src"
     return "".join(
         (directory / filename).read_text(encoding="utf-8").replace("export function ", "function ") + "\n"
-        for filename in ("instrument-names.js", "kospi.js")
+        for filename in ("instrument-names.js", "price-indicators.js")
     )
 
 
 def _strategy_files(directory: Path) -> list[Path]:
     """Keep each product immediately after its numbered source on every OS."""
     def order(path: Path):
-        match = re.match(r"^(K?)(\d+)(P?)_", path.name, re.IGNORECASE)
+        match = re.match(r"^([KQ]?)(\d+)(P?)_", path.name, re.IGNORECASE)
         if match:
-            return (int(bool(match[1])), int(match[2]), bool(match[3]), path.name.casefold())
+            return ({"": 0, "K": 1, "Q": 2}[match[1].upper()], int(match[2]), bool(match[3]), path.name.casefold())
         return (2, 0, False, path.name.casefold())
 
     return sorted((*directory.glob("*.yaml"), *directory.glob("*.yml")), key=order)

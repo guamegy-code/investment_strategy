@@ -1,0 +1,48 @@
+﻿ratio: "=rms(log_return(QQQ.close), 20) / max(0.0001, rms(log_return(QQQ.close), 250))"
+volatility: "1 - min(0.5, (1 - BASE) * variables.ratio)"
+severity: "=clamp((state.valuation_peak - QQQ.valuation_score - parameters.center + parameters.width) / (2 * parameters.width), 0, 1)"
+soft: "1 - (1 - BASE) * variables.severity"
+ceiling: "1 - 0.5 * count(state.credit_guard == 'TRUE' or state.structural_bear_mode == 'TRUE')"
+independent:
+  strategy:
+    id: research-composite
+    dsl_version: 1
+  assets:
+    required: [QQQ, BIL]
+    observations: [^NDX, SPY, BAA10Y]
+    risk: [QQQ]
+  parameters:
+    center: 25
+    width: 5
+  variables:
+    value: "=clamp((state.peak - QQQ.valuation_score - parameters.center + parameters.width) / (2 * parameters.width), 0, 1)"
+    price: "=clamp(0.5 - sma_gap(NDX.close, 200) / 0.1, 0, 1)"
+    short: "=clamp(0 - ((1 + roc(NDX.close, 20)) / (1 + SPY.roc20 / 100) - 1) / 0.05, 0, 1)"
+    long: "=clamp(0 - ((1 + roc(NDX.close, 60)) / (1 + SPY.roc60 / 100) - 1) / 0.10, 0, 1)"
+    relative: "=(variables.short + variables.long) / 2"
+    credit: "=clamp((BAA10Y.close - lag(BAA10Y.close, 20)) / 0.3, 0, 1)"
+    risk: "=0"
+  state:
+    peak:
+      initial: 0
+      rules:
+        - when: QQQ.valuation_score > state.peak or (variables.value > 0 and NDX.close > ema(NDX.close, 20) and roc(NDX.close, 20) > 0)
+          set: "=QQQ.valuation_score"
+  target:
+    - weights:
+        QQQ: "1 - variables.risk"
+        BIL: "variables.risk"
+  rebalance:
+    - when: target_deviation() >= 7.5% or weight_deviation('QQQ') <= -4%
+  execution:
+    days: 1
+scores:
+  C: "=variables.relative * variables.credit"
+  D: "=variables.price * (0.5 + 0.5 * variables.value)"
+  E: "=(variables.price + variables.value + variables.relative + variables.credit) / 4"
+ensemble:
+  offsets: [-3, 0, 3]
+  warning_cash: 0.3
+  defense_cash: 0.7
+  warning: "count(state.MODE == 'WARNING' and state.stage == 0) * parameters.warning_cash"
+  defense: "count(state.MODE == 'DEFENSE') * parameters.defense_cash"

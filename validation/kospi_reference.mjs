@@ -1,3 +1,4 @@
+// Frozen pre-migration oracle for regression tests and historical research only.
 /** K01 through K06. Keep this function self-contained for the browser's calculation worker.
  * All state advances on KRX closes, including dates missing from product quotes.
  */

@@ -1,0 +1,40 @@
+﻿# Local QR28 experiment. Expressions use QR18/20/26 intermediate states.
+parameters:
+  mix: 0.5
+  short_days: 20
+  long_days: 240
+  absolute: 0.015
+  relative: 1.5
+  floor: 0.001
+  bounce_days: 5
+variables:
+  vol: "=std(log_return(NDX.close), parameters.short_days)"
+  normal: "=std(log_return(NDX.close), parameters.long_days)"
+  ratio: "=variables.vol / max(variables.normal, 0.0001)"
+  rebound: "=clamp(1 + roc(NDX.close, parameters.bounce_days) / max(parameters.floor, variables.vol * sqrt(parameters.bounce_days)), 0, 1)"
+  restore: "=state.base + variables.rebound * (state.recovery - state.base)"
+# Applied only on the first close of a QR26 warning. 1 means full defense.
+gates:
+  linked: "=count(state.linked)"
+  absolute: "=count(state.linked or variables.vol >= parameters.absolute)"
+  relative: "=count(state.linked or variables.ratio >= parameters.relative)"
+  both: "=count(state.linked or (variables.vol >= parameters.absolute and variables.ratio >= parameters.relative))"
+  shock: "=count(variables.ratio >= parameters.relative)"
+  graded: "=clamp((variables.ratio - 1) / (parameters.relative - 1), 0, 1)"
+  stable: "=count(variables.ratio >= parameters.relative and variables.vol >= parameters.absolute)"
+weights:
+  D: "=state.base"
+  A: "=min(state.base, state.link200)"
+  C: "=min(state.base, state.abs120)"
+  N: "=variables.restore"
+  CN: "=min(variables.restore, state.abs120)"
+  AN: "=min(variables.restore, state.link200)"
+  R: "=min(state.base, state.relative120)"
+  RN: "=min(variables.restore, state.relative120)"
+  B: "=min(state.base, state.both120)"
+  H: "=min(state.base, state.link200, state.shock120)"
+  HN: "=min(variables.restore, state.link200, state.shock120)"
+  G: "=min(state.base, state.link200, state.graded120)"
+  J: "=min(state.base, state.link200, state.stable120)"
+  JN: "=min(variables.restore, state.link200, state.stable120)"
+  M: "=parameters.mix * min(variables.restore, state.abs120) + (1 - parameters.mix) * min(variables.restore, state.link200)"

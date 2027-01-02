@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {parseYaml,runStrategy,strategyTickers} from '../data-proxy/src/strategy-runtime.js';
-import {kospiSessions} from '../data-proxy/src/kospi.js';
+import {kospiSessions} from './kospi_reference.mjs';
 const file='tmp/k01-attribution.json';
 if(process.argv.includes('--refresh')||!fs.existsSync(file)){
   const data={};

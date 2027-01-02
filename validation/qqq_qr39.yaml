@@ -1,0 +1,30 @@
+﻿# Research only. NDX close, daily updates, next open execution.
+parameters:
+  fast: 20
+  medium: 120
+  slow: 240
+  lag: 20
+  band: 0.10
+  width: 0.03
+variables:
+  fast: "=sma(NDX.close, parameters.fast)"
+  medium: "=sma(NDX.close, parameters.medium)"
+  slow: "=sma(NDX.close, parameters.slow)"
+  slope: "=variables.slow / lag(sma(NDX.close, parameters.slow), parameters.lag) - 1"
+  mid_slope: "=variables.medium / lag(sma(NDX.close, parameters.medium), parameters.lag) - 1"
+  speed: "=variables.fast / lag(sma(NDX.close, parameters.fast), parameters.lag) - 1"
+  risk: "=max(0.001, rms(log_return(NDX.close), parameters.medium) * sqrt(parameters.lag))"
+  recovery: "=NDX.close > variables.fast and variables.speed > 0"
+  exit: "=variables.fast < variables.slow and variables.slope < 0"
+  enter: "=variables.fast > variables.slow"
+  early: "=variables.recovery and NDX.close > variables.medium"
+  mid_exit: "=variables.fast < variables.medium and variables.mid_slope < 0"
+  mid_enter: "=variables.fast > variables.medium"
+  long_exit: "=variables.medium < variables.slow and variables.slope < 0"
+  long_enter: "=variables.medium > variables.slow"
+weights:
+  A: "=state.core"
+  B: "=state.core + (1 - state.core) * clamp(1 + variables.slope / parameters.width, 0, 1)"
+  C: "=(state.core + state.mid + state.long) / 3"
+  D: "=state.core + (1 - state.core) * clamp(1 + min(0, variables.speed) / variables.risk + min(0, variables.slope) / parameters.width, 0, 1)"
+  E: "=state.early"

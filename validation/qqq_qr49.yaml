@@ -1,0 +1,16 @@
+﻿# Fraction of warning cash retained during a dip
+rules:
+  Q03: "0"
+  half: "0.5"
+  price: "variables.risk_off_score / 6"
+  volatility: "clamp(variables.ratio - 1, 0, 1)"
+  credit: "clamp(variables.credit_change20 / 0.30, 0, 1) * (1 - variables.recovery_score / 6)"
+  blend: "(variables.risk_off_score / 6 + clamp(variables.ratio - 1, 0, 1) + clamp(variables.credit_change20 / 0.30, 0, 1)) / 3"
+  hold: "state.reserve"
+reserve:
+  initial: 0
+  rules:
+    - when: state.stage == 0
+      set: 0
+    - when: previous(state.stage) == 0
+      set: "=variables.risk_off_score / 6"
