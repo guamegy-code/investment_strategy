@@ -2912,3 +2912,104 @@ for(const [id,description] of [
   const caption=$(id)?.closest('.research-card')?.querySelector('.research-card-description');
   if(caption)caption.textContent=description;
 }
+
+// Add a horizontal crosshair guide (with Y-axis value readout) on the indicator
+// chart so hovering pairs with Plotly's vertical unified hover line.
+function formatIndicatorCrosshairValue(yAxis,value){
+  if(!Number.isFinite(value))return '';
+  const tickFormat=String(yAxis?.tickformat||'');
+  if(tickFormat.includes('%'))return `${(value*100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}%`;
+  const suffix=String(yAxis?.ticksuffix||'');
+  return `${value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}${suffix}`;
+}
+function bindIndicatorCrosshair(){
+  const plot=$('indicator-plot');
+  if(!plot||plot.dataset.indicatorCrosshairBound)return;
+  plot.dataset.indicatorCrosshairBound='1';
+  const line=document.createElement('div');
+  line.className='research-indicator-crosshair-h';
+  line.setAttribute('aria-hidden','true');
+  const yLabel=document.createElement('div');
+  yLabel.className='research-indicator-crosshair-y';
+  yLabel.setAttribute('aria-hidden','true');
+  const ensureOverlay=()=>{
+    if(!line.isConnected)plot.append(line);
+    if(!yLabel.isConnected)plot.append(yLabel);
+  };
+  const hide=()=>{
+    line.style.display='none';
+    yLabel.style.display='none';
+  };
+  const updateFromClient=(clientX,clientY)=>{
+    const fullLayout=plot._fullLayout;
+    if(!fullLayout||!Array.isArray(plot.data)||!plot.data.length)return hide();
+    const plotRect=plot.getBoundingClientRect();
+    const svg=plot.querySelector('.main-svg');
+    const svgRect=svg?svg.getBoundingClientRect():plotRect;
+    const svgLeft=svgRect.left-plotRect.left;
+    const svgTop=svgRect.top-plotRect.top;
+    const x=clientX-plotRect.left;
+    const y=clientY-plotRect.top;
+    let matchedY=null,matchedYKey='';
+    for(const key of Object.keys(fullLayout)){
+      if(!/^yaxis\d*$/.test(key))continue;
+      const axis=fullLayout[key];
+      if(!axis||axis.overlaying||!Number.isFinite(axis._offset)||!(axis._length>0))continue;
+      const top=svgTop+axis._offset;
+      const bottom=top+axis._length;
+      if(y>=top&&y<=bottom){matchedY=axis;matchedYKey=key;break;}
+    }
+    if(!matchedY)return hide();
+    const xKey=matchedYKey.replace(/^yaxis/,'xaxis');
+    const xAxis=fullLayout[xKey]?._length>0?fullLayout[xKey]:fullLayout.xaxis;
+    if(!xAxis||!Number.isFinite(xAxis._offset)||!(xAxis._length>0))return hide();
+    const xLeft=svgLeft+xAxis._offset;
+    const xRight=xLeft+xAxis._length;
+    if(x<xLeft||x>xRight)return hide();
+    ensureOverlay();
+    const clampedY=Math.round(y);
+    line.style.left=`${xLeft}px`;
+    line.style.width=`${xAxis._length}px`;
+    line.style.top=`${clampedY}px`;
+    line.style.display='block';
+    const localY=y-(svgTop+matchedY._offset);
+    const rawValue=typeof matchedY.p2d==='function'?matchedY.p2d(localY):NaN;
+    const dataValue=matchedY.type==='log'&&Number.isFinite(rawValue)?Math.pow(10,rawValue):rawValue;
+    const text=formatIndicatorCrosshairValue(matchedY,dataValue);
+    if(text){
+      yLabel.textContent=text;
+      yLabel.style.top=`${clampedY}px`;
+      yLabel.style.right=`${Math.max(2,plotRect.width-xLeft+4)}px`;
+      yLabel.style.display='block';
+    }else{
+      yLabel.style.display='none';
+    }
+  };
+  plot.addEventListener('pointermove',event=>{
+    if(event.buttons&1)return hide();
+    updateFromClient(event.clientX,event.clientY);
+  });
+  plot.addEventListener('pointerdown',event=>{
+    if(event.pointerType==='touch')updateFromClient(event.clientX,event.clientY);
+    else hide();
+  });
+  plot.addEventListener('pointerleave',hide);
+  plot.addEventListener('pointercancel',hide);
+  document.addEventListener('touchstart',event=>{
+    const touch=event.touches?.[0];
+    if(!touch)return;
+    const rect=plot.getBoundingClientRect();
+    if(touch.clientX<rect.left||touch.clientX>rect.right||touch.clientY<rect.top||touch.clientY>rect.bottom)hide();
+  },{passive:true});
+  plot._hideIndicatorCrosshair=hide;
+}
+bindIndicatorCrosshair();
+const crosshairIndicatorReact=Plotly.react.bind(Plotly);
+Plotly.react=function(target,traces,layout,...args){
+  const id=typeof target==='string'?target:target?.id;
+  if(id==='indicator-plot'){
+    bindIndicatorCrosshair();
+    $('indicator-plot')?._hideIndicatorCrosshair?.();
+  }
+  return crosshairIndicatorReact(target,traces,layout,...args);
+};
